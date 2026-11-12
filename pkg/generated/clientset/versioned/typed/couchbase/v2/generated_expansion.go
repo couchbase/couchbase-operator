@@ -25,6 +25,8 @@ type CouchbaseCollectionExpansion interface{}
 
 type CouchbaseCollectionGroupExpansion interface{}
 
+type CouchbaseCredentialExpansion interface{}
+
 type CouchbaseEncryptionKeyExpansion interface{}
 
 type CouchbaseEphemeralBucketExpansion interface{}

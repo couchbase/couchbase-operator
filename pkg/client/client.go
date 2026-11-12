@@ -127,6 +127,9 @@ type Client struct {
 
 	// CouchbaseEncryptionKeys is a read only cache of couchbase encryption keys (namespace scoped)
 	CouchbaseEncryptionKeys *CouchbaseEncryptionKeyCache
+
+	// CouchbaseCredentials is a read only cache of couchbase credentials (namespace scoped)
+	CouchbaseCredentials *CouchbaseCredentialCache
 }
 
 // NewClient initializes all Kubernetes clients and caches.
@@ -302,6 +305,11 @@ func NewClient(ctx context.Context, namespace string, selector fmt.Stringer, con
 		return nil, err
 	}
 
+	c.CouchbaseCredentials, err = newCouchbaseCredentialCache(ctx, c.CouchbaseClient, namespace)
+	if err != nil {
+		return nil, err
+	}
+
 	return c, nil
 }
 
@@ -332,6 +340,7 @@ func (c *Client) Shutdown() {
 	c.CouchbaseCollectionGroups.stop()
 	c.CouchbaseMigrationReplications.stop()
 	c.CouchbaseEncryptionKeys.stop()
+	c.CouchbaseCredentials.stop()
 }
 
 // Get is a type agnostic interface to retrieve a named object.

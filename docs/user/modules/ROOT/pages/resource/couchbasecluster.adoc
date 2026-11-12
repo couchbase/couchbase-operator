@@ -293,6 +293,27 @@ The following is an example resource, depicting the overall structure and any de
     <<couchbaseclusters-spec-rollingupgrade-maxupgradablepercent,maxUpgradablePercent>>: ""
   <<couchbaseclusters-spec-security,security>>:
     <<couchbaseclusters-spec-security-adminsecret,adminSecret>>: ""
+    <<couchbaseclusters-spec-security-credentials,credentials>>:
+      <<couchbaseclusters-spec-security-credentials-consumers,consumers>>:
+      - <<couchbaseclusters-spec-security-credentials-consumers-selector,selector>>:
+          <<couchbaseclusters-spec-security-credentials-consumers-selector-matchexpressions,matchExpressions>>:
+          - <<couchbaseclusters-spec-security-credentials-consumers-selector-matchexpressions-key,key>>: ""
+            <<couchbaseclusters-spec-security-credentials-consumers-selector-matchexpressions-operator,operator>>: ""
+            <<couchbaseclusters-spec-security-credentials-consumers-selector-matchexpressions-values,values>>:
+            - ""
+          <<couchbaseclusters-spec-security-credentials-consumers-selector-matchlabels,matchLabels>>:
+          <<couchbaseclusters-spec-security-credentials-consumers-selector-matchnames,matchNames>>:
+          - ""
+        <<couchbaseclusters-spec-security-credentials-consumers-service,service>>: ""
+      <<couchbaseclusters-spec-security-credentials-selector,selector>>:
+        <<couchbaseclusters-spec-security-credentials-selector-matchexpressions,matchExpressions>>:
+        - <<couchbaseclusters-spec-security-credentials-selector-matchexpressions-key,key>>: ""
+          <<couchbaseclusters-spec-security-credentials-selector-matchexpressions-operator,operator>>: ""
+          <<couchbaseclusters-spec-security-credentials-selector-matchexpressions-values,values>>:
+          - ""
+        <<couchbaseclusters-spec-security-credentials-selector-matchlabels,matchLabels>>:
+        <<couchbaseclusters-spec-security-credentials-selector-matchnames,matchNames>>:
+        - ""
     <<couchbaseclusters-spec-security-encryptionatrest,encryptionAtRest>>:
       <<couchbaseclusters-spec-security-encryptionatrest-audit,audit>>:
         <<couchbaseclusters-spec-security-encryptionatrest-audit-enabled,enabled>>: false
@@ -4497,6 +4518,236 @@ The admin secret must contain the keys "username" and "password".
 The password data
 must be at least 6 characters in length, and not contain the any of the characters
 `()<>,;:\"/[]?={}`.
+
+=== couchbaseclusters.spec.security.credentials
+
+==== Constraints
+
+*Type*: `object`
+
+==== Description
+
+Credentials selects the CouchbaseCredential resources to store in the cluster's
+credential store, and the services allowed to consume them.
+Leave empty to manage
+no credentials.
+Requires Couchbase Server 8.5.0+.
+This field is available in Couchbase Server 8.5.0 and later.
+
+=== couchbaseclusters.spec.security.credentials.consumers
+
+==== Constraints
+
+*Type*: `[]object`
+
+==== Description
+
+Consumers lists the Couchbase Server services granted the credential_consumer role,
+one entry per service.
+
+=== couchbaseclusters.spec.security.credentials.consumers.selector
+
+==== Constraints
+
+*Type*: `object`
+
+==== Description
+
+Selector chooses, from the credentials the cluster selects, the ones the service
+may consume.
+When omitted, the service may consume all of them.
+
+=== couchbaseclusters.spec.security.credentials.consumers.selector.matchExpressions
+
+==== Constraints
+
+*Type*: `[]object`
+
+==== Description
+
+matchExpressions is a list of label selector requirements.
+The requirements are ANDed.
+
+=== couchbaseclusters.spec.security.credentials.consumers.selector.matchExpressions.key
+
+==== Constraints
+
+*Required*
+
+*Type*: `string`
+
+==== Description
+
+key is the label key that the selector applies to.
+
+=== couchbaseclusters.spec.security.credentials.consumers.selector.matchExpressions.operator
+
+==== Constraints
+
+*Required*
+
+*Type*: `string`
+
+==== Description
+
+operator represents a key's relationship to a set of values.
+Valid operators are In, NotIn, Exists and DoesNotExist.
+
+=== couchbaseclusters.spec.security.credentials.consumers.selector.matchExpressions.values
+
+==== Constraints
+
+*Type*: `[]string`
+
+==== Description
+
+values is an array of string values.
+If the operator is In or NotIn,
+the values array must be non-empty.
+If the operator is Exists or DoesNotExist,
+the values array must be empty.
+This array is replaced during a strategic
+merge patch.
+
+=== couchbaseclusters.spec.security.credentials.consumers.selector.matchLabels
+
+==== Constraints
+
+*Type*: `map[string]string`
+
+==== Description
+
+matchLabels is a map of {key,value} pairs.
+A single {key,value} in the matchLabels
+map is equivalent to an element of matchExpressions, whose key field is "key", the
+operator is "In", and the values array contains only "value".
+The requirements are ANDed.
+
+=== couchbaseclusters.spec.security.credentials.consumers.selector.matchNames
+
+==== Constraints
+
+*Type*: `[]string`
+
+*Maximum Items*: `50`
+
+==== Description
+
+matchNames is a list of exact strings or regular expressions used to select objects by
+their name.
+If an object's name matches any of the provided patterns, it will be selected.
+The patterns in this list are evaluated using OR logic.
+Furthermore, the overall evaluation
+of matchNames is ORed with the label selector (matchLabels and matchExpressions).
+
+=== couchbaseclusters.spec.security.credentials.consumers.service
+
+==== Constraints
+
+*Required*
+
+*Type*: `string`
+
+*Enumerations*: `n1ql, backup, index, xdcr, fts, eventing, cbas`
+
+==== Description
+
+Service is the Couchbase Server service to grant access to.
+
+=== couchbaseclusters.spec.security.credentials.selector
+
+==== Constraints
+
+*Type*: `object`
+
+==== Description
+
+Selector selects CouchbaseCredential resources in the cluster's namespace by label,
+name, or both.
+When omitted, every CouchbaseCredential in the namespace is selected.
+
+=== couchbaseclusters.spec.security.credentials.selector.matchExpressions
+
+==== Constraints
+
+*Type*: `[]object`
+
+==== Description
+
+matchExpressions is a list of label selector requirements.
+The requirements are ANDed.
+
+=== couchbaseclusters.spec.security.credentials.selector.matchExpressions.key
+
+==== Constraints
+
+*Required*
+
+*Type*: `string`
+
+==== Description
+
+key is the label key that the selector applies to.
+
+=== couchbaseclusters.spec.security.credentials.selector.matchExpressions.operator
+
+==== Constraints
+
+*Required*
+
+*Type*: `string`
+
+==== Description
+
+operator represents a key's relationship to a set of values.
+Valid operators are In, NotIn, Exists and DoesNotExist.
+
+=== couchbaseclusters.spec.security.credentials.selector.matchExpressions.values
+
+==== Constraints
+
+*Type*: `[]string`
+
+==== Description
+
+values is an array of string values.
+If the operator is In or NotIn,
+the values array must be non-empty.
+If the operator is Exists or DoesNotExist,
+the values array must be empty.
+This array is replaced during a strategic
+merge patch.
+
+=== couchbaseclusters.spec.security.credentials.selector.matchLabels
+
+==== Constraints
+
+*Type*: `map[string]string`
+
+==== Description
+
+matchLabels is a map of {key,value} pairs.
+A single {key,value} in the matchLabels
+map is equivalent to an element of matchExpressions, whose key field is "key", the
+operator is "In", and the values array contains only "value".
+The requirements are ANDed.
+
+=== couchbaseclusters.spec.security.credentials.selector.matchNames
+
+==== Constraints
+
+*Type*: `[]string`
+
+*Maximum Items*: `50`
+
+==== Description
+
+matchNames is a list of exact strings or regular expressions used to select objects by
+their name.
+If an object's name matches any of the provided patterns, it will be selected.
+The patterns in this list are evaluated using OR logic.
+Furthermore, the overall evaluation
+of matchNames is ORed with the label selector (matchLabels and matchExpressions).
 
 === couchbaseclusters.spec.security.encryptionAtRest
 

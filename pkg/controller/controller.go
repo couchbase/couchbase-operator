@@ -53,6 +53,8 @@ type CouchbaseEncryptionKeyReconciler struct {
 
 // Reconcile handles CouchbaseEncryptionKey deletion and cleans up cluster-scoped finalizers
 // if the referenced CouchbaseCluster no longer exists.
+//
+//nolint:dupl // Kept apart from the credential reconciler for clarity.
 func (r *CouchbaseEncryptionKeyReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
 	log.V(2).Info("Received encryption key event", "key", req.NamespacedName)
 
@@ -111,6 +113,83 @@ func (r *CouchbaseEncryptionKeyReconciler) Reconcile(ctx context.Context, req re
 		}
 
 		log.Info("Removed dangling encryption key finalizers for non-existent clusters", "key", req.NamespacedName)
+	}
+
+	if clusterFinalizersRemain {
+		return reconcile.Result{RequeueAfter: 1 * time.Minute}, nil
+	}
+
+	return reconcile.Result{}, nil
+}
+
+// CouchbaseCredentialReconciler reconciles CouchbaseCredential resources to remove
+// per-cluster finalizers when their corresponding cluster no longer exists.
+type CouchbaseCredentialReconciler struct {
+	client client.Client
+}
+
+// Reconcile handles CouchbaseCredential deletion and cleans up cluster-scoped finalizers
+// if the referenced CouchbaseCluster no longer exists.
+//
+//nolint:dupl // Kept apart from the encryption key reconciler for clarity.
+func (r *CouchbaseCredentialReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
+	log.V(2).Info("Received credential event", "credential", req.NamespacedName)
+
+	credential := &couchbasev2.CouchbaseCredential{}
+	if err := r.client.Get(ctx, req.NamespacedName, credential); err != nil {
+		if errors.IsNotFound(err) {
+			return reconcile.Result{}, nil
+		}
+
+		log.Error(err, "Failed to get CouchbaseCredential", "credential", req.NamespacedName)
+
+		return reconcile.Result{}, err
+	}
+
+	// Only act on deletion
+	if credential.DeletionTimestamp == nil {
+		return reconcile.Result{}, nil
+	}
+
+	prefix := constants.CredentialFinalizerPrefix + "."
+	finalizers := credential.Finalizers
+	clusterFinalizersRemain := false
+	kept := make([]string, 0, len(finalizers))
+
+	for _, f := range finalizers {
+		// Only consider our cluster-scoped finalizers
+		if !strings.HasPrefix(f, prefix) {
+			kept = append(kept, f)
+			continue
+		}
+
+		clusterName := strings.TrimPrefix(f, prefix)
+		// Verify if the cluster still exists
+		cluster := &couchbasev2.CouchbaseCluster{}
+		if err := r.client.Get(ctx, types.NamespacedName{Namespace: credential.Namespace, Name: clusterName}, cluster); err != nil {
+			if errors.IsNotFound(err) {
+				// Cluster is gone; drop this finalizer
+				continue
+			} else {
+				// On transient errors, log and keep the finalizer
+				log.Error(err, "Failed to get CouchbaseCluster for finalizer check", "cluster", clusterName, "credential", req.NamespacedName)
+			}
+		}
+
+		// Cluster exists; keep the finalizer
+		clusterFinalizersRemain = true
+
+		kept = append(kept, f)
+	}
+
+	if len(kept) != len(finalizers) {
+		credential.Finalizers = kept
+		if err := r.client.Update(ctx, credential); err != nil {
+			log.Error(err, "Failed to update CouchbaseCredential finalizers", "credential", req.NamespacedName)
+			return reconcile.Result{RequeueAfter: 1 * time.Minute}, err
+		}
+
+		log.Info("Removed dangling credential finalizers for non-existent clusters", "credential", req.NamespacedName)
 	}
 
 	if clusterFinalizersRemain {
@@ -379,6 +458,28 @@ func AddToManager(mgr manager.Manager, concurrency, restoreConcurrency int, clus
 	)
 
 	if err := ekController.Watch(ekSrc); err != nil {
+		return err
+	}
+
+	// Register Credential controller to handle finalizer cleanup
+	credentialReconciler := &CouchbaseCredentialReconciler{client: mgr.GetClient()}
+	credentialOptions := controller.Options{
+		Reconciler:              credentialReconciler,
+		MaxConcurrentReconciles: concurrency,
+	}
+
+	credentialController, err := controller.New("couchbase-credential-controller", mgr, credentialOptions)
+	if err != nil {
+		return err
+	}
+
+	credentialSrc := source.Kind(
+		mgr.GetCache(),
+		&couchbasev2.CouchbaseCredential{},
+		&handler.TypedEnqueueRequestForObject[*couchbasev2.CouchbaseCredential]{},
+	)
+
+	if err := credentialController.Watch(credentialSrc); err != nil {
 		return err
 	}
 

@@ -143,14 +143,19 @@ func (provider *AWSProvider) CreateBucket(bucket string) error {
 		return nil
 	}
 
-	// Create the S3 Bucket
-	_, err = svc.CreateBucket(ctx, &s3.CreateBucketInput{
+	input := &s3.CreateBucketInput{
 		ACL:    s3types.BucketCannedACLPrivate,
 		Bucket: aws.String(bucket),
-		CreateBucketConfiguration: &s3types.CreateBucketConfiguration{
+	}
+
+	// us-east-1 is the default location, which S3 rejects when named as a constraint.
+	if provider.creds.region != "us-east-1" {
+		input.CreateBucketConfiguration = &s3types.CreateBucketConfiguration{
 			LocationConstraint: s3types.BucketLocationConstraint(provider.creds.region),
-		},
-	})
+		}
+	}
+
+	_, err = svc.CreateBucket(ctx, input)
 
 	if err != nil {
 		return err

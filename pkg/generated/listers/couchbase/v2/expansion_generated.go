@@ -67,6 +67,14 @@ type CouchbaseCollectionGroupListerExpansion interface{}
 // CouchbaseCollectionGroupNamespaceLister.
 type CouchbaseCollectionGroupNamespaceListerExpansion interface{}
 
+// CouchbaseCredentialListerExpansion allows custom methods to be added to
+// CouchbaseCredentialLister.
+type CouchbaseCredentialListerExpansion interface{}
+
+// CouchbaseCredentialNamespaceListerExpansion allows custom methods to be added to
+// CouchbaseCredentialNamespaceLister.
+type CouchbaseCredentialNamespaceListerExpansion interface{}
+
 // CouchbaseEncryptionKeyListerExpansion allows custom methods to be added to
 // CouchbaseEncryptionKeyLister.
 type CouchbaseEncryptionKeyListerExpansion interface{}

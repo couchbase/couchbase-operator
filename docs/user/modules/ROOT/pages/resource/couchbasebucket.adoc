@@ -36,10 +36,10 @@ The following is an example resource, depicting the overall structure and any de
   <<couchbasebuckets-spec-compressionmode,compressionMode>>: passive
   <<couchbasebuckets-spec-conflictresolution,conflictResolution>>: seqno
   <<couchbasebuckets-spec-continuousbackup,continuousBackup>>:
-    <<couchbasebuckets-spec-continuousbackup-cloudcredentialid,cloudCredentialId>>: ""
+    <<couchbasebuckets-spec-continuousbackup-cloudcredential,cloudCredential>>: ""
     <<couchbasebuckets-spec-continuousbackup-enabled,enabled>>: false
     <<couchbasebuckets-spec-continuousbackup-interval,interval>>: 2
-    <<couchbasebuckets-spec-continuousbackup-kmscredentialid,kmsCredentialId>>: ""
+    <<couchbasebuckets-spec-continuousbackup-kmscredential,kmsCredential>>: ""
     <<couchbasebuckets-spec-continuousbackup-kmskeyurl,kmsKeyUrl>>: ""
     <<couchbasebuckets-spec-continuousbackup-location,location>>: ""
     <<couchbasebuckets-spec-continuousbackup-retentionperiod,retentionPeriod>>: 1
@@ -373,7 +373,7 @@ change history is also enabled for the bucket, meaning spec.historyRetention.sec
 spec.historyRetention.bytes must be set to a non-zero value.
 This field is available in Couchbase Server 8.5.0 and later.
 
-=== couchbasebuckets.spec.continuousBackup.cloudCredentialId
+=== couchbasebuckets.spec.continuousBackup.cloudCredential
 
 ==== Constraints
 
@@ -381,13 +381,12 @@ This field is available in Couchbase Server 8.5.0 and later.
 
 ==== Description
 
-CloudCredentialID names the stored credential Couchbase Server uses to authenticate against
-the object storage holding the backups.
-It may only be set when
-spec.continuousBackup.location is an object storage URI, prefixed with "s3://", "az://" or
-"gs://", and is required in that case.
-Couchbase Server names the equivalent bucket setting
-"continuousBackupCloudStorageCredId".
+CloudCredential names the CouchbaseCredential Couchbase Server uses to authenticate against
+the object storage holding the backups, which the cluster must select with
+spec.security.credentials.selector.
+It may only be set when spec.continuousBackup.location
+is an object storage URI, prefixed with "s3://", "az://" or "gs://", and is required in that
+case.
 
 === couchbasebuckets.spec.continuousBackup.enabled
 
@@ -430,7 +429,7 @@ When continuous backup is enabled and change history
 is configured with a time limit (spec.historyRetention.seconds), that limit must be at least
 twice this interval.
 
-=== couchbasebuckets.spec.continuousBackup.kmsCredentialId
+=== couchbasebuckets.spec.continuousBackup.kmsCredential
 
 ==== Constraints
 
@@ -438,12 +437,11 @@ twice this interval.
 
 ==== Description
 
-KmsCredentialID names the stored credential Couchbase Server uses to authenticate against the
-key management system identified by spec.continuousBackup.kmsKeyUrl.
-It must be set together
-with that field, neither being usable on its own.
-Couchbase Server names the equivalent
-bucket setting "continuousBackupKmCredId".
+KmsCredential names the CouchbaseCredential Couchbase Server uses to authenticate against the
+key management system identified by spec.continuousBackup.kmsKeyUrl, which the cluster must
+select with spec.security.credentials.selector.
+It must be set together with that field,
+neither being usable on its own.
 
 === couchbasebuckets.spec.continuousBackup.kmsKeyUrl
 
@@ -459,7 +457,7 @@ KmsKeyURL specifies an optional key management system key used to encrypt backup
 When left
 unset, backups are not encrypted.
 It must be prefixed with "awskms://", "gcpkms://" or
-"azurekeyvault://", and must be set together with spec.continuousBackup.kmsCredentialId,
+"azurekeyvault://", and must be set together with spec.continuousBackup.kmsCredential,
 neither being usable on its own.
 
 === couchbasebuckets.spec.continuousBackup.location
@@ -477,7 +475,7 @@ storage URI prefixed with "s3://", "az://" or "gs://".
 This field is required when
 spec.continuousBackup.enabled is true.
 When an object storage URI is used,
-spec.continuousBackup.cloudCredentialId must also be set.
+spec.continuousBackup.cloudCredential must also be set.
 
 === couchbasebuckets.spec.continuousBackup.retentionPeriod
 

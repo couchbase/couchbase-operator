@@ -54,6 +54,8 @@ const (
 	MigrationReplicationCRDResourcePlural  = "couchbasemigrationreplications"
 	EncryptionKeyCRDResourceKind           = "CouchbaseEncryptionKey"
 	EncryptionKeyCRDResourcePlural         = "couchbaseencryptionkeys"
+	CredentialCRDResourceKind              = "CouchbaseCredential"
+	CredentialCRDResourcePlural            = "couchbasecredentials"
 
 	GroupVersion = "v2"
 	GroupName    = "couchbase.com"
@@ -78,6 +80,7 @@ const (
 	ScopeGroupCRDName            = ScopeGroupCRDResourcePlural + "." + GroupName
 	MigrationReplicationCRDName  = MigrationReplicationCRDResourcePlural + "." + GroupName
 	EncryptionKeyCRDName         = EncryptionKeyCRDResourcePlural + "." + GroupName
+	CredentialCRDName            = CredentialCRDResourcePlural + "." + GroupName
 )
 
 var (
@@ -108,6 +111,7 @@ func init() {
 	SchemeBuilder.Register(&CouchbaseScopeGroup{}, &CouchbaseScopeGroupList{})
 	SchemeBuilder.Register(&CouchbaseMigrationReplication{}, &CouchbaseMigrationReplicationList{})
 	SchemeBuilder.Register(&CouchbaseEncryptionKey{}, &CouchbaseEncryptionKeyList{})
+	SchemeBuilder.Register(&CouchbaseCredential{}, &CouchbaseCredentialList{})
 }
 
 func Resource(resource string) schema.GroupResource {
@@ -150,6 +154,8 @@ func Resource(resource string) schema.GroupResource {
 		return schema.GroupResource{Group: GroupName, Resource: MigrationReplicationCRDResourceKind}
 	case "couchbaseencryptionkey":
 		return schema.GroupResource{Group: GroupName, Resource: EncryptionKeyCRDResourceKind}
+	case "couchbasecredential":
+		return schema.GroupResource{Group: GroupName, Resource: CredentialCRDResourceKind}
 	default:
 		return schema.GroupResource{}
 	}

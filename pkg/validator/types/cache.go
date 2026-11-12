@@ -39,6 +39,7 @@ type ResourceCacheProvider interface {
 	InitBackupRestoreCache(namespace string, load func() (*couchbasev2.CouchbaseBackupRestoreList, error)) error
 	InitMigrationReplicationCache(namespace string, load func() (*couchbasev2.CouchbaseMigrationReplicationList, error)) error
 	InitEncryptionKeyCache(namespace string, load func() (*couchbasev2.CouchbaseEncryptionKeyList, error)) error
+	InitCredentialCache(namespace string, load func() (*couchbasev2.CouchbaseCredentialList, error)) error
 	InitGroupVersionCache(groupVersion string, load func() (bool, error)) error
 	GetCollection(namespace, name string) (*couchbasev2.CouchbaseCollection, bool, error)
 	GetCollections(namespace string, selector *metav1.LabelSelector) (*couchbasev2.CouchbaseCollectionList, error)
@@ -70,6 +71,7 @@ type ResourceCacheProvider interface {
 	GetMigrationReplications(namespace string, selector *metav1.LabelSelector) (*couchbasev2.CouchbaseMigrationReplicationList, error)
 	GetEncryptionKey(namespace, name string) (*couchbasev2.CouchbaseEncryptionKey, bool, error)
 	GetEncryptionKeys(namespace string, selector *metav1.LabelSelector) (*couchbasev2.CouchbaseEncryptionKeyList, error)
+	GetCredentials(namespace string, selector *couchbasev2.ObjectSelector) (*couchbasev2.CouchbaseCredentialList, error)
 	GetGroupVersionServed(groupVersion string) (bool, error)
 }
 
@@ -275,6 +277,7 @@ type AdmissionControlCache struct {
 	backupRestores        *SimpleIndexCache[*couchbasev2.CouchbaseBackupRestore]
 	migrationReplications *SimpleIndexCache[*couchbasev2.CouchbaseMigrationReplication]
 	encryptionKeys        *SimpleIndexCache[*couchbasev2.CouchbaseEncryptionKey]
+	credentials           *SimpleIndexCache[*couchbasev2.CouchbaseCredential]
 	GroupVersionCache
 }
 
@@ -790,4 +793,34 @@ func (c *AdmissionControlCache) GetEncryptionKeys(namespace string, selector *me
 		return nil, err
 	}
 	return &couchbasev2.CouchbaseEncryptionKeyList{Items: items}, nil
+}
+
+func (c *AdmissionControlCache) InitCredentialCache(namespace string, load func() (*couchbasev2.CouchbaseCredentialList, error)) error {
+	if c.credentials != nil && c.credentials.Initialised(namespace) {
+		return nil
+	}
+
+	credentials, err := load()
+	if err != nil || credentials == nil {
+		return err
+	}
+
+	ptrs := make([]*couchbasev2.CouchbaseCredential, 0, len(credentials.Items))
+	for i := range credentials.Items {
+		ptrs = append(ptrs, &credentials.Items[i])
+	}
+
+	c.credentials = NewSimpleIndexCache[*couchbasev2.CouchbaseCredential]()
+	c.credentials.Load(namespace, ptrs)
+
+	return nil
+}
+
+func (c *AdmissionControlCache) GetCredentials(namespace string, selector *couchbasev2.ObjectSelector) (*couchbasev2.CouchbaseCredentialList, error) {
+	items, err := listDerefByObjectSelector(c.credentials, selector)
+	if err != nil {
+		return nil, err
+	}
+
+	return &couchbasev2.CouchbaseCredentialList{Items: items}, nil
 }

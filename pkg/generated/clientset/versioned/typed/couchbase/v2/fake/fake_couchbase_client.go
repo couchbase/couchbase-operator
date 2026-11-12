@@ -49,6 +49,10 @@ func (c *FakeCouchbaseV2) CouchbaseCollectionGroups(namespace string) v2.Couchba
 	return newFakeCouchbaseCollectionGroups(c, namespace)
 }
 
+func (c *FakeCouchbaseV2) CouchbaseCredentials(namespace string) v2.CouchbaseCredentialInterface {
+	return newFakeCouchbaseCredentials(c, namespace)
+}
+
 func (c *FakeCouchbaseV2) CouchbaseEncryptionKeys(namespace string) v2.CouchbaseEncryptionKeyInterface {
 	return newFakeCouchbaseEncryptionKeys(c, namespace)
 }

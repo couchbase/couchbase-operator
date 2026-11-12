@@ -361,6 +361,10 @@ CouchbaseEncryptionKey::
 Log Level: Required
 +
 Scope: all
+CouchbaseCredential::
+Log Level: Required
++
+Scope: all
 ConfigMap::
 Log Level: Required
 +

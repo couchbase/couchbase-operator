@@ -730,6 +730,47 @@ func NewCredentialConsumerRole(credentialID string) ServiceRole {
 	return ServiceRole{Role: RoleCredentialConsumer, CredentialID: credentialID}
 }
 
+// Credential is the body written to the credential store.
+type Credential struct {
+	Type        string                 `json:"type"`
+	Fields      map[string]interface{} `json:"fields"`
+	Description string                 `json:"description,omitempty"`
+	ExpiresAt   int64                  `json:"expiresAt,omitempty"`
+	Guardrails  *CredentialGuardrails  `json:"guardrails,omitempty"`
+}
+
+// CredentialGuardrails restricts how a credential may be used.  The server rejects empty lists
+// and an empty URL whitelist, so those are left out.
+type CredentialGuardrails struct {
+	AllowedServices []string                `json:"allowedServices,omitempty"`
+	URLWhitelist    *CredentialURLWhitelist `json:"urlWhitelist,omitempty"`
+}
+
+type CredentialURLWhitelist struct {
+	AllAccess      bool     `json:"allAccess,omitempty"`
+	AllowedURLs    []string `json:"allowedUrls,omitempty"`
+	DisallowedURLs []string `json:"disallowedUrls,omitempty"`
+}
+
+// CredentialInfo is a stored credential as listed.  Secret fields are never returned.
+type CredentialInfo struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	Meta struct {
+		PayloadVersion string                `json:"payloadVersion"`
+		Description    string                `json:"description"`
+		Guardrails     *CredentialGuardrails `json:"guardrails"`
+	} `json:"meta"`
+
+	// MissingSensitiveFields names secret fields the server no longer holds, which a full
+	// write restores.
+	MissingSensitiveFields []string `json:"missingSensitiveFields,omitempty"`
+}
+
+type CredentialList struct {
+	Credentials []CredentialInfo `json:"credentials"`
+}
+
 // CredentialIDs returns the set of credentials the roles grant access to.
 func (r *ServiceRoles) CredentialIDs() map[string]bool {
 	ids := map[string]bool{}

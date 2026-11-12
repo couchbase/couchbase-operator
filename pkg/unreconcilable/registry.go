@@ -38,7 +38,7 @@ type adapter struct {
 // registry is the dispatch table the flush walks, one entry per API kind that
 // carries an Unreconcilable condition.
 //
-// The flush needs to do the same handful of things to fourteen kinds that Go's
+// The flush needs to do the same handful of things to fifteen kinds that Go's
 // type system considers completely unrelated, and two of those things simply
 // cannot be written generically:
 //
@@ -182,11 +182,19 @@ var registry = []adapter{
 
 			return err
 		}),
+	adapterFor(couchbasev2.CredentialCRDResourceKind,
+		func(k8s *client.Client) []*couchbasev2.CouchbaseCredential { return k8s.CouchbaseCredentials.List() },
+		func(ctx context.Context, k8s *client.Client, resource *couchbasev2.CouchbaseCredential) error {
+			_, err := k8s.CouchbaseClient.CouchbaseV2().CouchbaseCredentials(resource.Namespace).
+				UpdateStatus(ctx, resource, metav1.UpdateOptions{})
+
+			return err
+		}),
 }
 
 // adapterFor builds the adapter for one kind out of that kind's typed cache
 // accessor and typed status writer, so the filter, the deep copy and the type
-// assertion get written once instead of fourteen times.
+// assertion get written once instead of fifteen times.
 func adapterFor[T couchbasev2.UnreconcilableAware](
 	kind string,
 	list func(k8s *client.Client) []T,

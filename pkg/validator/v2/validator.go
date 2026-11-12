@@ -179,6 +179,7 @@ func CheckConstraints(v *types.Validator, cluster *couchbasev2.CouchbaseCluster)
 		checkConstraintBucketsThrottleReservedWithinNodeCapacity,
 		checkConstraintFileBasedRebalanceSupported,
 		checkConstraintXDCRRemoteAuthentication,
+		checkConstraintCredentials,
 	}
 
 	var errs []error
@@ -2487,21 +2488,21 @@ func checkBucketContinuousBackupSettings(bucket *couchbasev2.CouchbaseBucket) er
 	return nil
 }
 
-// checkBucketContinuousBackupCloudCredential ties spec.continuousBackup.cloudCredentialId to the
+// checkBucketContinuousBackupCloudCredential ties spec.continuousBackup.cloudCredential to the
 // kind of location the backups are written to.
 func checkBucketContinuousBackupCloudCredential(config *couchbasev2.ContinuousBackupSettings) error {
 	location := ptr.Deref(config.Location, "")
-	credential := ptr.Deref(config.CloudCredentialID, "")
+	credential := ptr.Deref(config.CloudCredential, "")
 
 	objectStorage := util.HasAnyPrefix(location, continuousBackupObjectStorageSchemes)
 
 	if objectStorage && credential == "" {
-		return fmt.Errorf("spec.continuousBackup.cloudCredentialId must be set when spec.continuousBackup.location is an object storage URI (%q is prefixed with one of %s)",
+		return fmt.Errorf("spec.continuousBackup.cloudCredential must be set when spec.continuousBackup.location is an object storage URI (%q is prefixed with one of %s)",
 			location, strings.Join(continuousBackupObjectStorageSchemes, ", "))
 	}
 
 	if credential != "" && !objectStorage {
-		return fmt.Errorf("spec.continuousBackup.cloudCredentialId can only be set when spec.continuousBackup.location is an object storage URI, prefixed with one of %s",
+		return fmt.Errorf("spec.continuousBackup.cloudCredential can only be set when spec.continuousBackup.location is an object storage URI, prefixed with one of %s",
 			strings.Join(continuousBackupObjectStorageSchemes, ", "))
 	}
 
@@ -2511,11 +2512,11 @@ func checkBucketContinuousBackupCloudCredential(config *couchbasev2.ContinuousBa
 // checkBucketContinuousBackupKeyManagement validates the pair of settings that encrypt continuous backups using cloud KMS keys.
 func checkBucketContinuousBackupKeyManagement(config *couchbasev2.ContinuousBackupSettings) error {
 	keyURL := ptr.Deref(config.KmsKeyURL, "")
-	credential := ptr.Deref(config.KmsCredentialID, "")
+	credential := ptr.Deref(config.KmsCredential, "")
 
 	// The two settings must be set together or not at all. Think about the condition a bit
 	if (keyURL == "") != (credential == "") {
-		return fmt.Errorf("spec.continuousBackup.kmsKeyUrl and spec.continuousBackup.kmsCredentialId must be set together, neither is usable on its own")
+		return fmt.Errorf("spec.continuousBackup.kmsKeyUrl and spec.continuousBackup.kmsCredential must be set together, neither is usable on its own")
 	}
 
 	return nil
@@ -2656,6 +2657,12 @@ func CheckConstraintsBucket(v *types.Validator, bucket *couchbasev2.CouchbaseBuc
 
 	if err := checkBucketContinuousBackupSettings(bucket); err != nil {
 		errs = append(errs, err)
+	}
+
+	if w, err := checkBucketContinuousBackupCredentials(v, bucket, cluster); err != nil {
+		errs = append(errs, err)
+	} else {
+		warnings = append(warnings, w...)
 	}
 
 	if err := checkBucketEncryptionAtRestSettings(v, bucket); err != nil {

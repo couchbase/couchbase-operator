@@ -194,6 +194,7 @@ var (
 	_ UnreconcilableAware = &CouchbaseBackup{}
 	_ UnreconcilableAware = &CouchbaseBackupRestore{}
 	_ UnreconcilableAware = &CouchbaseAutoscaler{}
+	_ UnreconcilableAware = &CouchbaseCredential{}
 )
 
 func (o *CouchbaseBucket) GetConditions() []metav1.Condition { return o.Status.Conditions }
@@ -279,5 +280,11 @@ func (o *CouchbaseBackupRestore) SetConditions(conditions []metav1.Condition) {
 func (o *CouchbaseAutoscaler) GetConditions() []metav1.Condition { return o.Status.Conditions }
 
 func (o *CouchbaseAutoscaler) SetConditions(conditions []metav1.Condition) {
+	o.Status.Conditions = conditions
+}
+
+func (o *CouchbaseCredential) GetConditions() []metav1.Condition { return o.Status.Conditions }
+
+func (o *CouchbaseCredential) SetConditions(conditions []metav1.Condition) {
 	o.Status.Conditions = conditions
 }

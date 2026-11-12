@@ -512,6 +512,9 @@ const (
 	// EncryptionKeyFinalizerPrefix is the finalizer for encryption keys.
 	EncryptionKeyFinalizerPrefix = "encryptionkey.couchbase.com/finalizer"
 
+	// CredentialFinalizerPrefix is the finalizer a cluster puts on credentials it has stored.
+	CredentialFinalizerPrefix = "credential.couchbase.com/finalizer"
+
 	// AWSCredentialsSecretKey is the key in the AWS credentials secret that contains the credentials file.
 	AWSCredentialsSecretKey = "credentials"
 

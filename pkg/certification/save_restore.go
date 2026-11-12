@@ -402,13 +402,25 @@ func (o *saveOptions) save(flags *genericclioptions.ConfigFlags) error {
 	}
 
 	// Gather all the resources associated with that cluster.
-	resources, err := gatherClusterResources(clients, cluster, o.path)
+	resources, err := gatherClusterResources(clients, cluster, o.path, true)
 	if err != nil {
 		return err
 	}
 
 	if len(resources) == 0 {
 		return fmt.Errorf("%w: no resources detected", errEnvironmentError)
+	}
+
+	var secrets []string
+
+	for _, resource := range resources {
+		if credential, ok := resource.(*couchbasev2.CouchbaseCredential); ok && credential.Spec.Secret != "" {
+			secrets = append(secrets, credential.Spec.Secret)
+		}
+	}
+
+	if len(secrets) > 0 {
+		log.Info(ansi.Color(ansi.Yellow)+"WARNING!"+ansi.Reset()+" Couchbase Server does not return credential secrets, so these secrets must be recreated manually before the saved credentials are applied: "+strings.Join(secrets, ", "), "cluster", cluster.NamespacedName())
 	}
 
 	// Write out the resources now they have been collated and linked.
@@ -531,8 +543,8 @@ func checkVersion(client *couchbaseutil.Client, host string) error {
 }
 
 // gatherResources collects all buckets, scopes and collections, under the guidance
-// of a path filter.
-func gatherResources(client *couchbaseutil.Client, host string, path pathVar) ([]runtime.Object, error) {
+// of a path filter, and optionally, when saving every bucket, the stored credentials.
+func gatherResources(client *couchbaseutil.Client, host string, path pathVar, withCredentials bool) ([]runtime.Object, error) {
 	// Gather all buckets.
 	buckets := couchbaseutil.BucketList{}
 	if err := couchbaseutil.ListBuckets(&buckets).On(client, host); err != nil {
@@ -617,7 +629,108 @@ func gatherResources(client *couchbaseutil.Client, host string, path pathVar) ([
 		}
 	}
 
-	return resources, nil
+	if !withCredentials || path.bucket != "" {
+		return resources, nil
+	}
+
+	credentials, err := gatherCredentials(client, host, resources)
+	if err != nil {
+		return nil, err
+	}
+
+	return append(resources, credentials...), nil
+}
+
+// gatherCredentials returns a CouchbaseCredential for each stored credential, and points the
+// buckets' continuous backup at them.  Couchbase Server never returns secret values, so each
+// credential reads a secret of its own name that must be created.
+func gatherCredentials(client *couchbaseutil.Client, host string, resources []runtime.Object) ([]runtime.Object, error) {
+	var fields []**string
+
+	for _, resource := range resources {
+		if bucket, ok := resource.(*couchbasev2.CouchbaseBucket); ok && bucket.Spec.ContinuousBackup != nil {
+			fields = append(fields, &bucket.Spec.ContinuousBackup.CloudCredential, &bucket.Spec.ContinuousBackup.KmsCredential)
+		}
+	}
+
+	list := couchbaseutil.CredentialList{}
+	if err := couchbaseutil.ListCredentials(&list).On(client, host); err != nil {
+		// Older servers have no credential store, and it is unusable without encryption, which
+		// only matters when a bucket names a credential.
+		for _, field := range fields {
+			if *field != nil && **field != "" {
+				return nil, err
+			}
+		}
+
+		log.V(1).Info("Credentials not saved", "error", err)
+
+		return nil, nil
+	}
+
+	var credentials []runtime.Object
+
+	names := map[string]string{}
+
+	for _, info := range list.Credentials {
+		credential := &couchbasev2.CouchbaseCredential{
+			TypeMeta: metav1.TypeMeta{
+				APIVersion: couchbasev2.Group,
+				Kind:       couchbasev2.CredentialCRDResourceKind,
+			},
+			ObjectMeta: metav1.ObjectMeta{
+				Name: defaultSaveRestoreNamer.generateName("credential"),
+			},
+			Spec: couchbasev2.CouchbaseCredentialSpec{
+				ID:          info.ID,
+				Type:        couchbasev2.CouchbaseCredentialType(info.Type),
+				Description: info.Meta.Description,
+				Guardrails:  credentialGuardrails(info.Meta.Guardrails),
+			},
+		}
+
+		if credential.Spec.Type != couchbasev2.CouchbaseCredentialTypeGCPADC {
+			credential.Spec.Secret = credential.Name
+		}
+
+		names[info.ID] = credential.Name
+		credentials = append(credentials, credential)
+	}
+
+	for _, field := range fields {
+		if *field == nil {
+			continue
+		}
+
+		if name, ok := names[**field]; ok {
+			*field = &name
+		}
+	}
+
+	return credentials, nil
+}
+
+// credentialGuardrails converts guardrails as Couchbase Server reports them.
+func credentialGuardrails(guardrails *couchbaseutil.CredentialGuardrails) *couchbasev2.CouchbaseCredentialGuardrails {
+	if guardrails == nil {
+		return nil
+	}
+
+	converted := &couchbasev2.CouchbaseCredentialGuardrails{}
+
+	for _, service := range guardrails.AllowedServices {
+		converted.AllowedServices = append(converted.AllowedServices, couchbasev2.CouchbaseCredentialService(service))
+	}
+
+	if whitelist := guardrails.URLWhitelist; whitelist != nil {
+		converted.URLWhitelist = &couchbasev2.CouchbaseCredentialURLWhitelist{
+			AllAccess:      whitelist.AllAccess,
+			AllowedURLs:    whitelist.AllowedURLs,
+			DisallowedURLs: whitelist.DisallowedURLs,
+		}
+	}
+
+	return converted
 }
 
 // filterBuckets updates the bucket list to contain only the selected bucket,
@@ -668,7 +781,7 @@ func filterScopes(scopes *couchbaseutil.ScopeList, path pathVar) error {
 }
 
 // gatherClusterResources collects all buckets, scopes and collections for the given cluster.
-func gatherClusterResources(clients *clients, cluster *couchbasev2.CouchbaseCluster, path pathVar) ([]runtime.Object, error) {
+func gatherClusterResources(clients *clients, cluster *couchbasev2.CouchbaseCluster, path pathVar, withCredentials bool) ([]runtime.Object, error) {
 	// Select a pod.
 	pod, err := selectClusterPod(clients, cluster)
 	if err != nil {
@@ -757,7 +870,7 @@ func gatherClusterResources(clients *clients, cluster *couchbasev2.CouchbaseClus
 	}
 
 	// Gather all resources.
-	return gatherResources(apiClient, host, path)
+	return gatherResources(apiClient, host, path, withCredentials)
 }
 
 // getCACertificates inspects the cluster and pulls out all CAs it can find,
@@ -1134,7 +1247,7 @@ func (o *restoreOptions) restore(flags *genericclioptions.ConfigFlags) error {
 	// Gather all the resources associated with that cluster and create a topology tree.
 	log.V(cli.Debug).Info("Loading current cluster topology...", "cluster", cluster.NamespacedName())
 
-	currentResources, err := gatherClusterResources(clients, cluster, defaultPath)
+	currentResources, err := gatherClusterResources(clients, cluster, defaultPath, false)
 	if err != nil {
 		return err
 	}
@@ -2470,6 +2583,13 @@ func (o *restoreOptions) loadRestoreObjects() ([]runtime.Object, error) {
 
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, object); err != nil {
 			return nil, err
+		}
+
+		// Credentials need their secrets recreated by hand, so are applied separately.
+		if credential, ok := object.(*couchbasev2.CouchbaseCredential); ok {
+			log.Info(ansi.Color(ansi.Yellow) + "WARNING!" + ansi.Reset() + " CouchbaseCredential " + credential.Name + " is not restored, apply it with kubectl once its secret exists")
+
+			continue
 		}
 
 		objects = append(objects, object)

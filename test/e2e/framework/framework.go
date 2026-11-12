@@ -1256,6 +1256,22 @@ func (f *Framework) setupCluster(t *testing.T, index int, o []TestOption) (*type
 			}
 		}
 
+		credentials, err := cluster.CRClient.CouchbaseV2().CouchbaseCredentials(cluster.Namespace).List(context.Background(), metav1.ListOptions{})
+		if err != nil {
+			if !apierrors.IsNotFound(err) {
+				logrus.Warnf("failed to list credentials in namespace %s", cluster.Namespace)
+			}
+		} else {
+			for _, credential := range credentials.Items {
+				if len(credential.Finalizers) > 0 {
+					credential.Finalizers = []string{}
+					if _, err := cluster.CRClient.CouchbaseV2().CouchbaseCredentials(cluster.Namespace).Update(context.Background(), &credential, metav1.UpdateOptions{}); err != nil {
+						logrus.Warnf("failed to update credential %s in namespace %s", credential.Name, cluster.Namespace)
+					}
+				}
+			}
+		}
+
 		// Update the scheduler.
 		f.deallocate(index)
 	}

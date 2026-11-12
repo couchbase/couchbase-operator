@@ -178,6 +178,10 @@ type Cluster struct {
 	// is in spec but not yet on the server.
 	deferredEncryptionKeys map[string]struct{}
 
+	// readyCredentials holds the IDs of the credentials stored on the server this cycle,
+	// rebuilt by reconcileCredentials.
+	readyCredentials map[string]bool
+
 	// unreconcilable records which dependent resources are being skipped this
 	// reconcile cycle, and reports them on their status conditions.
 	unreconcilable *unreconcilable.Tracker
@@ -434,6 +438,8 @@ func (c *Cluster) Delete() {
 
 	// Remove finalizers on EncryptionKeys
 	c.removeEncryptionKeyFinalizers()
+
+	c.releaseCredentials()
 
 	// Clean up caches.
 	c.k8s.Shutdown()

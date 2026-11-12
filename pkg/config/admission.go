@@ -421,6 +421,7 @@ func (o *generateAdmissionOptions) getAdmissionRole() runtime.Object {
 				couchbasev2.ScopeGroupCRDResourcePlural,
 				couchbasev2.MigrationReplicationCRDResourcePlural,
 				couchbasev2.EncryptionKeyCRDResourcePlural,
+				couchbasev2.CredentialCRDResourcePlural,
 				couchbasev2.SnapshotBackupRestoreCRDResourcePlural,
 				couchbasev2.SnapshotBackupRunCRDResourcePlural,
 			},
@@ -743,6 +744,7 @@ func (o *generateAdmissionOptions) getAdmissionValidatingWebhook(namespace strin
 								couchbasev2.ScopeGroupCRDResourcePlural,
 								couchbasev2.MigrationReplicationCRDResourcePlural,
 								couchbasev2.EncryptionKeyCRDResourcePlural,
+								couchbasev2.CredentialCRDResourcePlural,
 								couchbasev2.SnapshotBackupRestoreCRDResourcePlural,
 							},
 							APIVersions: []string{

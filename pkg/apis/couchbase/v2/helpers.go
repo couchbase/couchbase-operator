@@ -2094,6 +2094,208 @@ func (k *CouchbaseEncryptionKey) HasClusterFinalizer(c *CouchbaseCluster) bool {
 	return slices.Contains(k.Finalizers, c.GetEncryptionKeyFinalizer())
 }
 
+// GetCredentialFinalizer returns the finalizer the cluster puts on credentials it has stored.
+func (c *CouchbaseCluster) GetCredentialFinalizer() string {
+	return constants.CredentialFinalizerPrefix + "." + c.GetName()
+}
+
+// HasClusterFinalizer reports whether the cluster has stored the credential.
+func (c *CouchbaseCredential) HasClusterFinalizer(cluster *CouchbaseCluster) bool {
+	return slices.Contains(c.Finalizers, cluster.GetCredentialFinalizer())
+}
+
+// GetClusterStatus returns what the named cluster last applied, if anything.
+func (c *CouchbaseCredential) GetClusterStatus(clusterName string) *CouchbaseCredentialClusterStatus {
+	for i := range c.Status.Clusters {
+		if c.Status.Clusters[i].Cluster == clusterName {
+			return &c.Status.Clusters[i]
+		}
+	}
+
+	return nil
+}
+
+// GetCouchbaseID returns the credential's identifier in Couchbase Server.
+func (c *CouchbaseCredential) GetCouchbaseID() string {
+	if c.Spec.ID != "" {
+		return c.Spec.ID
+	}
+
+	return c.Name
+}
+
+// credentialKeys describes the secret keys a credential type accepts.
+type credentialKeys struct {
+	required []string
+	optional []string
+
+	// check applies the rules that span more than one key.
+	check func(values map[string]string) error
+}
+
+// credentialTypeKeys maps each credential type to its secret keys, which are the
+// field names Couchbase Server uses for that type.
+var credentialTypeKeys = map[CouchbaseCredentialType]credentialKeys{
+	CouchbaseCredentialTypeAWS: {
+		required: []string{"accessKeyId", "secretAccessKey", "region"},
+		optional: []string{"endpoint", "sessionToken"},
+	},
+	CouchbaseCredentialTypeAWSInstanceMetadata: {
+		required: []string{"region"},
+		optional: []string{"endpoint"},
+	},
+	CouchbaseCredentialTypeAzureShared: {
+		required: []string{"accountName", "accountKey"},
+		optional: []string{"endpoint"},
+	},
+	CouchbaseCredentialTypeAzureAD: {
+		required: []string{"clientId", "tenantId"},
+		optional: []string{"clientSecret", "certificate", "certPassword", "endpoint"},
+		check:    checkAzureADCredentialKeys,
+	},
+	CouchbaseCredentialTypeAzureSAS: {
+		required: []string{"accountName", "sharedAccessSignature"},
+		optional: []string{"endpoint"},
+	},
+	CouchbaseCredentialTypeAzureManaged: {
+		optional: []string{"managedIdentityId", "endpoint"},
+	},
+	CouchbaseCredentialTypeGCP: {
+		optional: []string{"jsonCredentials", "accessKeyId", "secretAccessKey", "region", "endpoint"},
+		check:    checkGCPCredentialKeys,
+	},
+	CouchbaseCredentialTypeGCPADC: {},
+	CouchbaseCredentialTypeHTTP: {
+		required: []string{"authScheme"},
+		optional: []string{"username", "password", "token", "headerName", "certificate", "privateKey", "passphrase", "rootCertificate", "skipVerify"},
+		check:    checkHTTPCredentialKeys,
+	},
+	CouchbaseCredentialTypeCouchbase: {
+		required: []string{"encryptionType"},
+		optional: []string{"username", "password", "certificate", "privateKey", "passphrase", "rootCertificate"},
+		check:    checkCouchbaseCredentialKeys,
+	},
+}
+
+// requireCredentialKeys reports the first of the keys that has no value.
+func requireCredentialKeys(values map[string]string, keys ...string) error {
+	for _, key := range keys {
+		if values[key] == "" {
+			return fmt.Errorf("secret key %q is required", key)
+		}
+	}
+
+	return nil
+}
+
+func checkAzureADCredentialKeys(values map[string]string) error {
+	if (values["clientSecret"] == "") == (values["certificate"] == "") {
+		return fmt.Errorf("exactly one of the secret keys %q and %q is required", "clientSecret", "certificate")
+	}
+
+	return nil
+}
+
+func checkGCPCredentialKeys(values map[string]string) error {
+	hmac := values["accessKeyId"] != "" || values["secretAccessKey"] != ""
+
+	if values["jsonCredentials"] != "" {
+		if hmac {
+			return fmt.Errorf("the secret key %q cannot be used with %q or %q", "jsonCredentials", "accessKeyId", "secretAccessKey")
+		}
+
+		return nil
+	}
+
+	if !hmac {
+		return fmt.Errorf("the secret key %q, or both %q and %q, is required", "jsonCredentials", "accessKeyId", "secretAccessKey")
+	}
+
+	return requireCredentialKeys(values, "accessKeyId", "secretAccessKey")
+}
+
+func checkHTTPCredentialKeys(values map[string]string) error {
+	switch values["authScheme"] {
+	case "basic":
+		return requireCredentialKeys(values, "username", "password")
+	case "bearer":
+		return requireCredentialKeys(values, "token")
+	case "mtls":
+		return requireCredentialKeys(values, "certificate", "privateKey")
+	}
+
+	return fmt.Errorf("secret key %q must be one of basic, bearer, mtls", "authScheme")
+}
+
+func checkCouchbaseCredentialKeys(values map[string]string) error {
+	if !slices.Contains([]string{"none", "half", "full"}, values["encryptionType"]) {
+		return fmt.Errorf("secret key %q must be one of none, half, full", "encryptionType")
+	}
+
+	return nil
+}
+
+// UnusedKeys returns the secret keys the credential's type does not use, sorted.
+func (c *CouchbaseCredential) UnusedKeys(data map[string][]byte) []string {
+	keys := credentialTypeKeys[c.Spec.Type]
+
+	var unused []string
+
+	for key := range data {
+		if !slices.Contains(keys.required, key) && !slices.Contains(keys.optional, key) {
+			unused = append(unused, key)
+		}
+	}
+
+	sort.Strings(unused)
+
+	return unused
+}
+
+// Fields returns the fields Couchbase Server stores for the credential, read from
+// the data of its secret, or an error saying why the data is not valid for the type.
+// Keys the type does not use are ignored.  Errors never include a value.
+func (c *CouchbaseCredential) Fields(data map[string][]byte) (map[string]interface{}, error) {
+	keys, ok := credentialTypeKeys[c.Spec.Type]
+	if !ok {
+		return nil, fmt.Errorf("unknown credential type %q", c.Spec.Type)
+	}
+
+	values := make(map[string]string)
+
+	for _, key := range slices.Concat(keys.required, keys.optional) {
+		if value := string(data[key]); value != "" {
+			values[key] = value
+		}
+	}
+
+	if err := requireCredentialKeys(values, keys.required...); err != nil {
+		return nil, err
+	}
+
+	if keys.check != nil {
+		if err := keys.check(values); err != nil {
+			return nil, err
+		}
+	}
+
+	fields := make(map[string]interface{}, len(values))
+
+	for key, value := range values {
+		fields[key] = value
+	}
+
+	if value, ok := values["skipVerify"]; ok {
+		if value != "true" && value != "false" {
+			return nil, fmt.Errorf("secret key %q must be true or false", "skipVerify")
+		}
+
+		fields["skipVerify"] = value == "true"
+	}
+
+	return fields, nil
+}
+
 func (c *CouchbaseCluster) GetSpecFromAnnotation() *ClusterSpec {
 	annotation := c.GetAnnotations()[constants.AnnotationLastReconciledSpec]
 	if annotation == "" {

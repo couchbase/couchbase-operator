@@ -711,31 +711,24 @@ func testBucketContinuousBackupS3(t *testing.T, withKMS bool) {
 		},
 		NodeToNodeEncryption: &encryption,
 	}
+	cluster.Spec.Security.Credentials = &couchbasev2.CouchbaseCredentialsSpec{}
 	cluster = e2eutil.MustNewClusterFromSpec(t, kubernetes, cluster)
 
 	e2eutil.MustCheckN2NEnabled(t, kubernetes, cluster, encryption, tlsCtx, 5*time.Minute)
 
-	credential := e2eutil.NewAWSServerCredential(f.S3AccessKey, f.S3SecretID, f.S3Region, f.S3SessionToken)
-
-	deleteCredential := e2eutil.MustCreateServerCredential(t, kubernetes, cluster, credentialID, credential)
-	defer deleteCredential()
-
 	continuousBackup := &couchbasev2.ContinuousBackupSettings{
-		Enabled:           to.Ptr(true),
-		Location:          to.Ptr(location),
-		Interval:          to.Ptr(backupInterval),
-		RetentionPeriod:   to.Ptr(retentionPeriod),
-		CloudCredentialID: to.Ptr(credentialID),
+		Enabled:         to.Ptr(true),
+		Location:        to.Ptr(location),
+		Interval:        to.Ptr(backupInterval),
+		RetentionPeriod: to.Ptr(retentionPeriod),
+		CloudCredential: to.Ptr(credentialID),
 	}
 
 	expectedKmsCredentialID := ""
 
 	if withKMS {
-		deleteKmsCredential := e2eutil.MustCreateServerCredential(t, kubernetes, cluster, kmsCredentialID, credential)
-		defer deleteKmsCredential()
-
 		continuousBackup.KmsKeyURL = to.Ptr(kmsKeyURL)
-		continuousBackup.KmsCredentialID = to.Ptr(kmsCredentialID)
+		continuousBackup.KmsCredential = to.Ptr(kmsCredentialID)
 
 		expectedKmsCredentialID = kmsCredentialID
 	}
@@ -751,6 +744,17 @@ func testBucketContinuousBackupS3(t *testing.T, withKMS bool) {
 			ContinuousBackup: continuousBackup,
 		},
 	})
+
+	// The bucket waits until the credentials it names are stored.
+	e2eutil.MustAssertFor(t, time.Minute, conditionIs(func() (*metav1.Condition, error) {
+		return bucketCondition(kubernetes, bucket.GetName(), cluster.Name)
+	}, metav1.ConditionTrue, "DependencyMissing"))
+
+	e2eutil.MustNewAWSCredential(t, kubernetes, credentialID, f.S3AccessKey, f.S3SecretID, f.S3Region, f.S3SessionToken)
+
+	if withKMS {
+		e2eutil.MustNewAWSCredential(t, kubernetes, kmsCredentialID, f.S3AccessKey, f.S3SecretID, f.S3Region, f.S3SessionToken)
+	}
 
 	e2eutil.MustWaitUntilBucketExists(t, kubernetes, cluster, bucket, 2*time.Minute)
 
@@ -881,21 +885,19 @@ func testBucketContinuousBackupS3RestoreAll(t *testing.T, withKMS bool) {
 		},
 		NodeToNodeEncryption: &encryption,
 	}
+	cluster.Spec.Security.Credentials = &couchbasev2.CouchbaseCredentialsSpec{}
 	cluster = e2eutil.MustNewClusterFromSpec(t, kubernetes, cluster)
 
 	e2eutil.MustCheckN2NEnabled(t, kubernetes, cluster, encryption, tlsCtx, 5*time.Minute)
 
-	credential := e2eutil.NewAWSServerCredential(f.S3AccessKey, f.S3SecretID, f.S3Region, f.S3SessionToken)
-
-	deleteCredential := e2eutil.MustCreateServerCredential(t, kubernetes, cluster, credentialID, credential)
-	defer deleteCredential()
+	e2eutil.MustNewAWSCredential(t, kubernetes, credentialID, f.S3AccessKey, f.S3SecretID, f.S3Region, f.S3SessionToken)
 
 	continuousBackup := &couchbasev2.ContinuousBackupSettings{
-		Enabled:           to.Ptr(true),
-		Location:          to.Ptr(location),
-		Interval:          to.Ptr(backupInterval),
-		RetentionPeriod:   to.Ptr(retentionPeriod),
-		CloudCredentialID: to.Ptr(credentialID),
+		Enabled:         to.Ptr(true),
+		Location:        to.Ptr(location),
+		Interval:        to.Ptr(backupInterval),
+		RetentionPeriod: to.Ptr(retentionPeriod),
+		CloudCredential: to.Ptr(credentialID),
 	}
 
 	expectedKmsCredentialID := ""
@@ -903,11 +905,10 @@ func testBucketContinuousBackupS3RestoreAll(t *testing.T, withKMS bool) {
 	// The key URL and the credential that reaches it have to be set together or not at all, which
 	// the admission controller enforces, so neither is set when the backups are unencrypted.
 	if withKMS {
-		deleteKmsCredential := e2eutil.MustCreateServerCredential(t, kubernetes, cluster, kmsCredentialID, credential)
-		defer deleteKmsCredential()
+		e2eutil.MustNewAWSCredential(t, kubernetes, kmsCredentialID, f.S3AccessKey, f.S3SecretID, f.S3Region, f.S3SessionToken)
 
 		continuousBackup.KmsKeyURL = to.Ptr(kmsKeyURL)
-		continuousBackup.KmsCredentialID = to.Ptr(kmsCredentialID)
+		continuousBackup.KmsCredential = to.Ptr(kmsCredentialID)
 
 		expectedKmsCredentialID = kmsCredentialID
 	}

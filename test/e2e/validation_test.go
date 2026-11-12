@@ -2117,12 +2117,12 @@ func TestValidationContinuousBackup(t *testing.T) {
 		historyMinErr = `spec.historyRetention.seconds \(\d+\) must be at least \d+ when spec.continuousBackup is enabled`
 		couchstoreErr = `spec.continuousBackup can only be used with a magma storage backend`
 
-		cloudCredentialMissingErr = `spec.continuousBackup.cloudCredentialId must be set when spec.continuousBackup.location is an object storage URI`
-		cloudCredentialUnusedErr  = `spec.continuousBackup.cloudCredentialId can only be set when spec.continuousBackup.location is an object storage URI`
+		cloudCredentialMissingErr = `spec.continuousBackup.cloudCredential must be set when spec.continuousBackup.location is an object storage URI`
+		cloudCredentialUnusedErr  = `spec.continuousBackup.cloudCredential can only be set when spec.continuousBackup.location is an object storage URI`
 		// The scheme is enforced by a pattern in the CRD rather than by the admission
 		// controller, so this is the API server's wording rather than ours.
 		kmsSchemeErr = `spec.continuousBackup.kmsKeyUrl in body should match`
-		kmsPairErr   = `spec.continuousBackup.kmsKeyUrl and spec.continuousBackup.kmsCredentialId must be set together`
+		kmsPairErr   = `spec.continuousBackup.kmsKeyUrl and spec.continuousBackup.kmsCredential must be set together`
 
 		location      = "/mnt/continuous-backup"
 		cloudLocation = "s3://a-bucket/backups"
@@ -2254,9 +2254,9 @@ func TestValidationContinuousBackup(t *testing.T) {
 			name: "TestValidateContinuousBackupObjectStorageWithCloudCredential",
 			mutations: patchMap{"bucket1": jsonpatch.NewPatchSet().
 				Add("/spec/continuousBackup", &couchbasev2.ContinuousBackupSettings{
-					Enabled:           util.BoolPtr(true),
-					Location:          util.StrPtr(cloudLocation),
-					CloudCredentialID: util.StrPtr(cloudCredID),
+					Enabled:         util.BoolPtr(true),
+					Location:        util.StrPtr(cloudLocation),
+					CloudCredential: util.StrPtr(cloudCredID),
 				})},
 			shouldFail: false,
 		},
@@ -2264,9 +2264,9 @@ func TestValidationContinuousBackup(t *testing.T) {
 			name: "TestValidateContinuousBackupCloudCredentialWithLocalPath",
 			mutations: patchMap{"bucket1": jsonpatch.NewPatchSet().
 				Add("/spec/continuousBackup", &couchbasev2.ContinuousBackupSettings{
-					Enabled:           util.BoolPtr(true),
-					Location:          util.StrPtr(location),
-					CloudCredentialID: util.StrPtr(cloudCredID),
+					Enabled:         util.BoolPtr(true),
+					Location:        util.StrPtr(location),
+					CloudCredential: util.StrPtr(cloudCredID),
 				})},
 			shouldFail:     true,
 			expectedErrors: []string{cloudCredentialUnusedErr},
@@ -2275,9 +2275,9 @@ func TestValidationContinuousBackup(t *testing.T) {
 			name: "TestValidateContinuousBackupAzureObjectStorageAccepted",
 			mutations: patchMap{"bucket1": jsonpatch.NewPatchSet().
 				Add("/spec/continuousBackup", &couchbasev2.ContinuousBackupSettings{
-					Enabled:           util.BoolPtr(true),
-					Location:          util.StrPtr("az://a-container/backups"),
-					CloudCredentialID: util.StrPtr(cloudCredID),
+					Enabled:         util.BoolPtr(true),
+					Location:        util.StrPtr("az://a-container/backups"),
+					CloudCredential: util.StrPtr(cloudCredID),
 				})},
 			shouldFail: false,
 		},
@@ -2285,9 +2285,9 @@ func TestValidationContinuousBackup(t *testing.T) {
 			name: "TestValidateContinuousBackupGoogleObjectStorageAccepted",
 			mutations: patchMap{"bucket1": jsonpatch.NewPatchSet().
 				Add("/spec/continuousBackup", &couchbasev2.ContinuousBackupSettings{
-					Enabled:           util.BoolPtr(true),
-					Location:          util.StrPtr("gs://a-bucket/backups"),
-					CloudCredentialID: util.StrPtr(cloudCredID),
+					Enabled:         util.BoolPtr(true),
+					Location:        util.StrPtr("gs://a-bucket/backups"),
+					CloudCredential: util.StrPtr(cloudCredID),
 				})},
 			shouldFail: false,
 		},
@@ -2296,10 +2296,10 @@ func TestValidationContinuousBackup(t *testing.T) {
 			name: "TestValidateContinuousBackupKmsKeyUrlUnknownScheme",
 			mutations: patchMap{"bucket1": jsonpatch.NewPatchSet().
 				Add("/spec/continuousBackup", &couchbasev2.ContinuousBackupSettings{
-					Enabled:         util.BoolPtr(true),
-					Location:        util.StrPtr(location),
-					KmsKeyURL:       util.StrPtr("vault://a-key"),
-					KmsCredentialID: util.StrPtr(kmsCredID),
+					Enabled:       util.BoolPtr(true),
+					Location:      util.StrPtr(location),
+					KmsKeyURL:     util.StrPtr("vault://a-key"),
+					KmsCredential: util.StrPtr(kmsCredID),
 				})},
 			shouldFail:     true,
 			expectedErrors: []string{kmsSchemeErr},
@@ -2319,9 +2319,9 @@ func TestValidationContinuousBackup(t *testing.T) {
 			name: "TestValidateContinuousBackupKmsCredentialWithoutKeyUrl",
 			mutations: patchMap{"bucket1": jsonpatch.NewPatchSet().
 				Add("/spec/continuousBackup", &couchbasev2.ContinuousBackupSettings{
-					Enabled:         util.BoolPtr(true),
-					Location:        util.StrPtr(location),
-					KmsCredentialID: util.StrPtr(kmsCredID),
+					Enabled:       util.BoolPtr(true),
+					Location:      util.StrPtr(location),
+					KmsCredential: util.StrPtr(kmsCredID),
 				})},
 			shouldFail:     true,
 			expectedErrors: []string{kmsPairErr},
@@ -2330,10 +2330,10 @@ func TestValidationContinuousBackup(t *testing.T) {
 			name: "TestValidateContinuousBackupKmsKeyUrlWithCredential",
 			mutations: patchMap{"bucket1": jsonpatch.NewPatchSet().
 				Add("/spec/continuousBackup", &couchbasev2.ContinuousBackupSettings{
-					Enabled:         util.BoolPtr(true),
-					Location:        util.StrPtr(location),
-					KmsKeyURL:       util.StrPtr(kmsKeyURL),
-					KmsCredentialID: util.StrPtr(kmsCredID),
+					Enabled:       util.BoolPtr(true),
+					Location:      util.StrPtr(location),
+					KmsKeyURL:     util.StrPtr(kmsKeyURL),
+					KmsCredential: util.StrPtr(kmsCredID),
 				})},
 			shouldFail: false,
 		},
@@ -2341,11 +2341,11 @@ func TestValidationContinuousBackup(t *testing.T) {
 			name: "TestValidateContinuousBackupObjectStorageAndKmsTogether",
 			mutations: patchMap{"bucket1": jsonpatch.NewPatchSet().
 				Add("/spec/continuousBackup", &couchbasev2.ContinuousBackupSettings{
-					Enabled:           util.BoolPtr(true),
-					Location:          util.StrPtr(cloudLocation),
-					CloudCredentialID: util.StrPtr(cloudCredID),
-					KmsKeyURL:         util.StrPtr("gcpkms://projects/p/locations/l/keyRings/r/cryptoKeys/k"),
-					KmsCredentialID:   util.StrPtr(kmsCredID),
+					Enabled:         util.BoolPtr(true),
+					Location:        util.StrPtr(cloudLocation),
+					CloudCredential: util.StrPtr(cloudCredID),
+					KmsKeyURL:       util.StrPtr("gcpkms://projects/p/locations/l/keyRings/r/cryptoKeys/k"),
+					KmsCredential:   util.StrPtr(kmsCredID),
 				})},
 			shouldFail: false,
 		},
@@ -2434,6 +2434,142 @@ func TestValidationContinuousBackupUnsupportedVersion(t *testing.T) {
 				})},
 			shouldFail:     true,
 			expectedErrors: []string{restoreVersionErr},
+		},
+	}
+
+	runValidationTest(t, testDefs, validationContext{operation: operationApply, validationFile: "validation-80.yaml"})
+}
+
+// TestValidationCredentialApply covers admission of changes to CouchbaseCredential resources and
+// to the cluster settings that select them.
+func TestValidationCredentialApply(t *testing.T) {
+	const (
+		secretMissingWarning = `secret no-such-secret referenced by spec.secret does not exist`
+		keyMissingErr        = `secret aws-credential-incomplete referenced by spec.secret: secret key "secretAccessKey" is required`
+		expiryErr            = `spec.expiresAt must be at least 5m0s in the future`
+		typeChangeErr        = `spec.type cannot be changed`
+		idChangeErr          = `spec.id cannot be changed`
+		serviceEnumErr       = `spec.security.credentials.consumers\[0\].service: Unsupported value: "query"`
+		subsetWarning        = `spec.security.credentials.consumers\[n1ql\].selector matches CouchbaseCredential cred3`
+	)
+
+	testDefs := []testDef{
+		{
+			name:       "TestValidateCredentialDescriptionChange",
+			mutations:  patchMap{"cred1": jsonpatch.NewPatchSet().Add("/spec/description", "backups")},
+			shouldFail: false,
+		},
+		{
+			name:             "TestValidateCredentialSecretMissing",
+			mutations:        patchMap{"cred1": jsonpatch.NewPatchSet().Replace("/spec/secret", "no-such-secret")},
+			shouldFail:       false,
+			expectedWarnings: []string{secretMissingWarning},
+		},
+		{
+			name:           "TestValidateCredentialSecretKeyMissing",
+			mutations:      patchMap{"cred1": jsonpatch.NewPatchSet().Replace("/spec/secret", "aws-credential-incomplete")},
+			shouldFail:     true,
+			expectedErrors: []string{keyMissingErr},
+		},
+		{
+			name:           "TestValidateCredentialExpiryTooSoon",
+			mutations:      patchMap{"cred1": jsonpatch.NewPatchSet().Add("/spec/expiresAt", metav1.NewTime(time.Now().Add(time.Minute)))},
+			shouldFail:     true,
+			expectedErrors: []string{expiryErr},
+		},
+		{
+			name:       "TestValidateCredentialExpiryInFuture",
+			mutations:  patchMap{"cred1": jsonpatch.NewPatchSet().Add("/spec/expiresAt", metav1.NewTime(time.Now().Add(24*time.Hour)))},
+			shouldFail: false,
+		},
+		{
+			name:           "TestValidateCredentialTypeImmutable",
+			mutations:      patchMap{"cred1": jsonpatch.NewPatchSet().Replace("/spec/type", "gcp")},
+			shouldFail:     true,
+			expectedErrors: []string{typeChangeErr},
+		},
+		{
+			name:           "TestValidateCredentialIDImmutable",
+			mutations:      patchMap{"cred1": jsonpatch.NewPatchSet().Add("/spec/id", "backup/aws/prod")},
+			shouldFail:     true,
+			expectedErrors: []string{idChangeErr},
+		},
+		{
+			name: "TestValidateCredentialConsumerUnknownService",
+			mutations: patchMap{"cluster1": jsonpatch.NewPatchSet().Add("/spec/security/credentials/consumers", []map[string]interface{}{
+				{"service": "query"},
+			})},
+			shouldFail:     true,
+			expectedErrors: []string{serviceEnumErr},
+		},
+		{
+			name: "TestValidateCredentialConsumerOutsideSelection",
+			mutations: patchMap{"cluster1": jsonpatch.NewPatchSet().Add("/spec/security/credentials/consumers", []couchbasev2.CouchbaseCredentialConsumer{
+				{Service: "n1ql", Selector: &couchbasev2.ObjectSelector{MatchNames: []string{"cred3"}}},
+			})},
+			shouldFail:       false,
+			expectedWarnings: []string{subsetWarning},
+		},
+	}
+
+	runValidationTest(t, testDefs, validationContext{operation: operationApply, validationFile: "validation-credentials.yaml"})
+}
+
+// TestValidationCredentialCreate covers admission of new CouchbaseCredential resources.
+func TestValidationCredentialCreate(t *testing.T) {
+	const (
+		duplicateIDErr = `credential ID "cred1" is also used by CouchbaseCredential cred1, and cluster cluster1 selects both`
+		idPatternErr   = `spec.id in body should match`
+		noSecretErr    = `spec.secret is required for credential type aws`
+	)
+
+	testDefs := []testDef{
+		{
+			name:       "TestValidateCredentialCreate",
+			shouldFail: false,
+		},
+		{
+			name:       "TestValidateCredentialCreatePathID",
+			mutations:  patchMap{"cred2": jsonpatch.NewPatchSet().Add("/spec/id", "backup/aws/prod")},
+			shouldFail: false,
+		},
+		{
+			name:           "TestValidateCredentialCreateDuplicateID",
+			mutations:      patchMap{"cred2": jsonpatch.NewPatchSet().Add("/spec/id", "cred1")},
+			shouldFail:     true,
+			expectedErrors: []string{duplicateIDErr},
+		},
+		{
+			name:       "TestValidateCredentialCreateDuplicateIDUnselected",
+			mutations:  patchMap{"cred3": jsonpatch.NewPatchSet().Add("/spec/id", "cred1")},
+			shouldFail: false,
+		},
+		{
+			name:           "TestValidateCredentialCreateInvalidID",
+			mutations:      patchMap{"cred2": jsonpatch.NewPatchSet().Add("/spec/id", "backup aws")},
+			shouldFail:     true,
+			expectedErrors: []string{idPatternErr},
+		},
+		{
+			name:           "TestValidateCredentialCreateWithoutSecret",
+			mutations:      patchMap{"cred1": jsonpatch.NewPatchSet().Remove("/spec/secret")},
+			shouldFail:     true,
+			expectedErrors: []string{noSecretErr},
+		},
+	}
+
+	runValidationTest(t, testDefs, validationContext{operation: operationCreate, validationFile: "validation-credentials.yaml"})
+}
+
+// TestValidationCredentialsUnsupportedVersion covers spec.security.credentials on a cluster
+// older than the credential store.
+func TestValidationCredentialsUnsupportedVersion(t *testing.T) {
+	testDefs := []testDef{
+		{
+			name:           "TestValidateCredentialsRejectedBefore85",
+			mutations:      patchMap{"cluster1": jsonpatch.NewPatchSet().Add("/spec/security/credentials", &couchbasev2.CouchbaseCredentialsSpec{})},
+			shouldFail:     true,
+			expectedErrors: []string{`spec.security.credentials can only be set for Couchbase Server 8.5.0\+`},
 		},
 	}
 

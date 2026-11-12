@@ -156,6 +156,9 @@ func registerTests() {
 		framework.NewTestDef(TestValidationContinuousBackup).WithTags(TagSuiteValidation, TagSuitePlatform),
 		framework.NewTestDef(TestValidationContinuousBackupUnsupportedVersion).WithTags(TagSuiteValidation, TagSuitePlatform),
 		framework.NewTestDef(TestValidationRestoreContinuousBackup).WithTags(TagSuiteValidation, TagSuitePlatform),
+		framework.NewTestDef(TestValidationCredentialApply).WithTags(TagSuiteValidation, TagSuitePlatform),
+		framework.NewTestDef(TestValidationCredentialCreate).WithTags(TagSuiteValidation, TagSuitePlatform),
+		framework.NewTestDef(TestValidationCredentialsUnsupportedVersion).WithTags(TagSuiteValidation, TagSuitePlatform),
 
 		// Smoke tests.
 		framework.NewTestDef(TestCreateCNG).WithTags(TagSuiteSanity, TagSuitePlatform, TagFeatureCNG),
@@ -575,6 +578,10 @@ func registerTests() {
 		framework.NewTestDef(TestBucketContinuousBackupS3KMS).WithTags(TagSuiteP1, TagFeatureBackup, TagFeatureReconcile),
 		framework.NewTestDef(TestBucketContinuousBackupS3RestoreAll).WithTags(TagSuiteP1, TagFeatureBackup, TagFeatureReconcile),
 		framework.NewTestDef(TestBucketContinuousBackupS3RestoreAllWithKMS).WithTags(TagSuiteP1, TagFeatureBackup, TagFeatureReconcile),
+		framework.NewTestDef(TestCredentialLifecycle).WithTags(TagSuiteP1, TagFeatureReconcile),
+		framework.NewTestDef(TestCredentialSecretMissing).WithTags(TagSuiteP1, TagFeatureReconcile),
+		framework.NewTestDef(TestCredentialConsumers).WithTags(TagSuiteP1, TagFeatureReconcile, TagFeatureRBAC),
+		framework.NewTestDef(TestCredentialSharedClusters).WithTags(TagSuiteP1, TagFeatureReconcile),
 		framework.NewTestDef(TestAutoscaleUpMandatoryMutualTLS).WithTags(TagSuiteP1, TagFeatureTLS, TagFeatureAutoScaling, TagSuitePlatform),
 		framework.NewTestDef(TestAutoscaleDownMandatoryMutualTLS).WithTags(TagSuiteP1, TagFeatureTLS, TagFeatureAutoScaling),
 		framework.NewTestDef(TestBackupFullOnlyOverMandatoryMutualTLS).WithTags(TagSuiteP1, TagFeatureTLS, TagFeatureBackup),

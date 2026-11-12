@@ -168,7 +168,13 @@ func gatherCouchbaseBuckets(supportedFeatures SupportedFeatureMap, selector *cou
 
 			// Continuous backup is only supported on Magma
 			if supportedContinuousBackup {
-				setBucketContinuousBackupSettings(&b, bucket.Spec.ContinuousBackup)
+				setBucketContinuousBackupSettings(&b, bucket.Spec.ContinuousBackup, func(name string) string {
+					if credential, ok := client.CouchbaseCredentials.Get(name); ok {
+						return credential.GetCouchbaseID()
+					}
+
+					return name
+				})
 			}
 		}
 
@@ -288,8 +294,9 @@ func setBucketRebalanceType(b *couchbaseutil.Bucket, rebalanceType couchbasev2.D
 // setBucketContinuousBackupSettings copies the bucket's continuous backup values from the CR onto
 // the bucket we send to the server.
 // The caller is responsible for only invoking this for magma buckets on a server that supports
-// continuous backup, since the settings do not exist elsewhere.
-func setBucketContinuousBackupSettings(b *couchbaseutil.Bucket, settings *couchbasev2.ContinuousBackupSettings) {
+// continuous backup, since the settings do not exist elsewhere.  credentialID maps a
+// CouchbaseCredential name to the ID it is stored under.
+func setBucketContinuousBackupSettings(b *couchbaseutil.Bucket, settings *couchbasev2.ContinuousBackupSettings, fetchCredentialID func(string) string) {
 	enabled := false
 	if settings != nil && settings.Enabled != nil {
 		enabled = *settings.Enabled
@@ -324,12 +331,12 @@ func setBucketContinuousBackupSettings(b *couchbaseutil.Bucket, settings *couchb
 		kmKeyURL = *settings.KmsKeyURL
 	}
 
-	if settings.KmsCredentialID != nil {
-		kmCredID = *settings.KmsCredentialID
+	if settings.KmsCredential != nil && *settings.KmsCredential != "" {
+		kmCredID = fetchCredentialID(*settings.KmsCredential)
 	}
 
-	if settings.CloudCredentialID != nil {
-		cloudStorageCredID = *settings.CloudCredentialID
+	if settings.CloudCredential != nil && *settings.CloudCredential != "" {
+		cloudStorageCredID = fetchCredentialID(*settings.CloudCredential)
 	}
 
 	b.ContinuousBackupLocation = &location
@@ -773,6 +780,17 @@ func (c *Cluster) inspectBuckets() ([]couchbaseutil.Bucket, []bucketUpdate, []co
 
 	supportedContinuousBackup := c.SupportsVersionFeatures(continuousBackupMinVersion)
 
+	// A bucket naming a credential that is not stored on the server would be rejected, so it waits.
+	for _, r := range requested {
+		for id := range continuousBackupCredentialIDs([]couchbaseutil.Bucket{r}) {
+			if !c.readyCredentials[id] {
+				c.log.Info("Holding bucket until its continuous backup credential is stored", "cluster", c.namespacedName(), "bucket", r.BucketName, "credential", id)
+				c.unreconcilable.MarkBucket(r.BucketName, unreconcilable.ReasonDependencyMissing,
+					fmt.Sprintf("continuous backup credential %s is not stored on the server yet", id))
+			}
+		}
+	}
+
 	create := []couchbaseutil.Bucket{}
 	update := []bucketUpdate{}
 	updateDuringMigration := []couchbaseutil.Bucket{}
@@ -1051,143 +1069,6 @@ func continuousBackupCredentialIDs(buckets []couchbaseutil.Bucket) map[string]bo
 	return ids
 }
 
-// The backup service's access to the credential store is what makes continuous backup to object
-// storage work, and it is reconciled in two halves around the bucket changes themselves.
-//
-// The store is guarded by its own role.  Storing a credential is not enough to make it usable:
-// whoever resolves it needs credential_consumer for that credential, and for continuous backup that
-// is the backup service rather than any user.  Without the grant the server rejects the bucket with
-// "insufficient permissions to retrieve credential", which says nothing about where the missing
-// permission belongs.
-//
-// Neither half runs unless RBAC is managed, since that is the user telling us to own the cluster's
-// roles.  When it is not, granting and revoking are the user's job, as creating users is.
-//
-// setBackupServiceCredentialGrants makes the granted credentials exactly the given set.  The write
-// replaces the whole list, so this is how both halves work: each decides the set it wants and sends
-// all of it, an empty set included.  Sorting keeps the request identical for a given set, which is
-// what makes the comparison against the next read stable rather than reordering forever.
-func (c *Cluster) setBackupServiceCredentialGrants(ids map[string]bool) ([]string, error) {
-	sorted := make([]string, 0, len(ids))
-	for id := range ids {
-		sorted = append(sorted, id)
-	}
-	sort.Strings(sorted)
-
-	roles := make([]string, 0, len(sorted))
-	for _, id := range sorted {
-		roles = append(roles, couchbaseutil.NewCredentialConsumerRole(id).String())
-	}
-
-	if err := couchbaseutil.SetBackupServiceRoles(roles).On(c.api, c.readyMembers()); err != nil {
-		return nil, err
-	}
-
-	return sorted, nil
-}
-
-// grantBackupServiceCredentialRoles gives the backup service access to every credential the buckets
-// name, and returns the full set it can resolve once that is done.
-//
-// This has to run before a bucket is created or updated, since a bucket naming a credential the
-// backup service cannot read is rejected outright.  It only ever adds: a credential belonging to a
-// bucket that is about to be deleted is still in use at this point, so taking it away here would
-// break that bucket for as long as it survived.  Removing is revokeBackupServiceCredentialRoles's
-// job, once the buckets have settled.
-//
-// The returned set is what the server holds afterwards, so that the revoke half does not have to
-// read it a second time.  Nothing else writes these roles, so it stays accurate in between.
-func (c *Cluster) grantBackupServiceCredentialRoles(buckets []couchbaseutil.Bucket) (map[string]bool, error) {
-	if !c.cluster.Spec.Security.RBAC.Managed {
-		return nil, nil
-	}
-
-	// The roles endpoint only exists where continuous backup does, and older servers answer 404,
-	// which would fail every reconcile of a cluster that has buckets.
-	if !c.SupportsVersionFeatures(continuousBackupMinVersion) {
-		return nil, nil
-	}
-
-	actual := &couchbaseutil.ServiceRoles{}
-	if err := couchbaseutil.GetBackupServiceRoles(actual).On(c.api, c.readyMembers()); err != nil {
-		return nil, err
-	}
-
-	granted := actual.CredentialIDs()
-	desired := continuousBackupCredentialIDs(buckets)
-
-	missing := false
-
-	for id := range desired {
-		if !granted[id] {
-			granted[id] = true
-			missing = true
-		}
-	}
-
-	if !missing {
-		return granted, nil
-	}
-
-	ids, err := c.setBackupServiceCredentialGrants(granted)
-	if err != nil {
-		return nil, err
-	}
-
-	log.Info("Backup service granted access to continuous backup credentials",
-		"cluster", c.namespacedName(), "credentials", ids)
-
-	return granted, nil
-}
-
-// revokeBackupServiceCredentialRoles takes away access to credentials no bucket names any more,
-// leaving the granted set exactly equal to the set in use.
-//
-// This has to run after the buckets have been created, updated and deleted.  Revoking while a
-// bucket still names the credential would leave it unable to reach its storage for as long as it
-// survived.
-//
-// granted is what grantBackupServiceCredentialRoles saw, so that the roles are read once per
-// reconcile rather than twice.
-//
-// The set in use can be empty, and then so is the write: a cluster whose last continuous backup
-// bucket has gone ends up with no credential_consumer roles at all rather than a set of grants for
-// credentials nothing reads.
-func (c *Cluster) revokeBackupServiceCredentialRoles(granted map[string]bool, buckets []couchbaseutil.Bucket) error {
-	if !c.cluster.Spec.Security.RBAC.Managed {
-		return nil
-	}
-
-	if !c.SupportsVersionFeatures(continuousBackupMinVersion) {
-		return nil
-	}
-
-	desired := continuousBackupCredentialIDs(buckets)
-
-	surplus := []string{}
-
-	for id := range granted {
-		if !desired[id] {
-			surplus = append(surplus, id)
-		}
-	}
-
-	if len(surplus) == 0 {
-		return nil
-	}
-
-	sort.Strings(surplus)
-
-	if _, err := c.setBackupServiceCredentialGrants(desired); err != nil {
-		return err
-	}
-
-	log.Info("Backup service access revoked for continuous backup credentials no bucket uses",
-		"cluster", c.namespacedName(), "credentials", surplus)
-
-	return nil
-}
-
 // reconcile buckets by adding or removing
 // buckets one at a time based on comparison
 // of existing buckets to cluster spec.
@@ -1209,10 +1090,8 @@ func (c *Cluster) reconcileBuckets() error {
 	}
 
 	// Before any bucket is created or updated, because a bucket naming a credential the backup
-	// service cannot read is rejected outright. The matching revoke runs once the buckets have
-	// settled, further down.
-	grantedCredentials, err := c.grantBackupServiceCredentialRoles(requested)
-	if err != nil {
+	// service cannot read is rejected outright. Revoking is left to removeCredentials.
+	if err := c.grantBackupServiceCredentialRoles(requested); err != nil {
 		return err
 	}
 
@@ -1259,12 +1138,6 @@ func (c *Cluster) reconcileBuckets() error {
 
 		log.Info("Bucket updated during migration", "cluster", c.namespacedName(), "name", bucket.BucketName)
 		c.raiseEvent(k8sutil.BucketEditEvent(bucket.BucketName, c.cluster))
-	}
-
-	// Now that the buckets have settled, hand back access to credentials none of them names any
-	// more, which is what leaves the granted set equal to the set in use.
-	if err := c.revokeBackupServiceCredentialRoles(grantedCredentials, requested); err != nil {
-		return err
 	}
 
 	c.updateBucketStatuses(requested, waitingToCreate)

@@ -361,6 +361,7 @@ func (o *generateOperatorOptions) getOperatorRole() runtime.Object {
 				// UpdateStatus (/status) subresource.
 				couchbasev2.ClusterCRDResourcePlural + "/status",
 				couchbasev2.EncryptionKeyCRDResourcePlural,
+				couchbasev2.CredentialCRDResourcePlural,
 			},
 			Verbs: []string{
 				"get",    // used by the operator to update status.
@@ -514,6 +515,7 @@ func (o *generateOperatorOptions) getOperatorRole() runtime.Object {
 				fmt.Sprintf("%s/status", couchbasev2.BackupCRDResourcePlural),
 				fmt.Sprintf("%s/status", couchbasev2.BackupRestoreCRDResourcePlural),
 				fmt.Sprintf("%s/status", couchbasev2.AutoscalerCRDResourcePlural),
+				fmt.Sprintf("%s/status", couchbasev2.CredentialCRDResourcePlural),
 				fmt.Sprintf("%s/status", couchbasev2.SnapshotBackupRunCRDResourcePlural),
 				fmt.Sprintf("%s/status", couchbasev2.SnapshotBackupRestoreCRDResourcePlural),
 			},

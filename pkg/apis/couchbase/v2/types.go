@@ -2331,15 +2331,15 @@ type ContinuousBackupSettings struct {
 	// that is accessible to, and writable by, the 'couchbase' user on every data pod, or an object
 	// storage URI prefixed with "s3://", "az://" or "gs://".  This field is required when
 	// spec.continuousBackup.enabled is true.  When an object storage URI is used,
-	// spec.continuousBackup.cloudCredentialId must also be set.
+	// spec.continuousBackup.cloudCredential must also be set.
 	Location *string `json:"location,omitempty"`
 
-	// CloudCredentialID names the stored credential Couchbase Server uses to authenticate against
-	// the object storage holding the backups.  It may only be set when
-	// spec.continuousBackup.location is an object storage URI, prefixed with "s3://", "az://" or
-	// "gs://", and is required in that case.  Couchbase Server names the equivalent bucket setting
-	// "continuousBackupCloudStorageCredId".
-	CloudCredentialID *string `json:"cloudCredentialId,omitempty"`
+	// CloudCredential names the CouchbaseCredential Couchbase Server uses to authenticate against
+	// the object storage holding the backups, which the cluster must select with
+	// spec.security.credentials.selector.  It may only be set when spec.continuousBackup.location
+	// is an object storage URI, prefixed with "s3://", "az://" or "gs://", and is required in that
+	// case.
+	CloudCredential *string `json:"cloudCredential,omitempty"`
 
 	// Interval defines how frequently, in minutes, a backup is taken.  This field must be in the
 	// range 2-2147483647, defaulting to 2.  When continuous backup is enabled and change history
@@ -2359,16 +2359,16 @@ type ContinuousBackupSettings struct {
 
 	// KmsKeyURL specifies an optional key management system key used to encrypt backups.  When left
 	// unset, backups are not encrypted.  It must be prefixed with "awskms://", "gcpkms://" or
-	// "azurekeyvault://", and must be set together with spec.continuousBackup.kmsCredentialId,
+	// "azurekeyvault://", and must be set together with spec.continuousBackup.kmsCredential,
 	// neither being usable on its own.
 	// +kubebuilder:validation:Pattern=`^$|^(awskms|gcpkms|azurekeyvault)://.+$`
 	KmsKeyURL *string `json:"kmsKeyUrl,omitempty"`
 
-	// KmsCredentialID names the stored credential Couchbase Server uses to authenticate against the
-	// key management system identified by spec.continuousBackup.kmsKeyUrl.  It must be set together
-	// with that field, neither being usable on its own.  Couchbase Server names the equivalent
-	// bucket setting "continuousBackupKmCredId".
-	KmsCredentialID *string `json:"kmsCredentialId,omitempty"`
+	// KmsCredential names the CouchbaseCredential Couchbase Server uses to authenticate against the
+	// key management system identified by spec.continuousBackup.kmsKeyUrl, which the cluster must
+	// select with spec.security.credentials.selector.  It must be set together with that field,
+	// neither being usable on its own.
+	KmsCredential *string `json:"kmsCredential,omitempty"`
 }
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
@@ -4365,6 +4365,12 @@ type CouchbaseClusterSecuritySpec struct {
 	// EncryptionAtRest configures encryption at rest for the cluster.
 	// +couchbase:version:minimum=8.0.0
 	EncryptionAtRest *EncryptionAtRestSpec `json:"encryptionAtRest,omitempty"`
+
+	// Credentials selects the CouchbaseCredential resources to store in the cluster's
+	// credential store, and the services allowed to consume them. Leave empty to manage
+	// no credentials. Requires Couchbase Server 8.5.0+.
+	// +couchbase:version:minimum=8.5.0
+	Credentials *CouchbaseCredentialsSpec `json:"credentials,omitempty"`
 
 	// PasswordPolicy specifies a series of character-related requirements that
 	// must be met by all passwords whose definition occurs subsequent to the
@@ -7019,4 +7025,163 @@ type PasswordPolicySpec struct {
 	// EnforceSpecialChars sets whether passwords must contain at least one special character.
 	// If this is set to true, the allowed special chars are limited to: @, %, +, /, ', \, ", !, #, $, ^, ?, :, ,, (, ), {, }, [, ], ~, `, -, and _.
 	EnforceSpecialChars *bool `json:"enforceSpecialChars,omitempty"`
+}
+
+// CouchbaseCredentialsSpec configures the credentials a cluster manages.
+type CouchbaseCredentialsSpec struct {
+	// Selector selects CouchbaseCredential resources in the cluster's namespace by label,
+	// name, or both. When omitted, every CouchbaseCredential in the namespace is selected.
+	Selector *ObjectSelector `json:"selector,omitempty"`
+
+	// Consumers lists the Couchbase Server services granted the credential_consumer role,
+	// one entry per service.
+	// +optional
+	// +listType=map
+	// +listMapKey=service
+	Consumers []CouchbaseCredentialConsumer `json:"consumers,omitempty"`
+}
+
+// CouchbaseCredentialConsumer grants one service access to credentials.
+type CouchbaseCredentialConsumer struct {
+	// Service is the Couchbase Server service to grant access to.
+	Service CouchbaseCredentialService `json:"service"`
+
+	// Selector chooses, from the credentials the cluster selects, the ones the service
+	// may consume. When omitted, the service may consume all of them.
+	Selector *ObjectSelector `json:"selector,omitempty"`
+}
+
+// CouchbaseCredentialService is a Couchbase Server service that can consume credentials.
+// +kubebuilder:validation:Enum=n1ql;backup;index;xdcr;fts;eventing;cbas
+type CouchbaseCredentialService string
+
+// CouchbaseCredentialType is the kind of credential held in the credential store.
+// +kubebuilder:validation:Enum=aws;awsInstanceMetadata;azureShared;azureAd;azureSas;azureManaged;gcp;gcpAdc;http;couchbase
+type CouchbaseCredentialType string
+
+const (
+	CouchbaseCredentialTypeAWS                 CouchbaseCredentialType = "aws"
+	CouchbaseCredentialTypeAWSInstanceMetadata CouchbaseCredentialType = "awsInstanceMetadata"
+	CouchbaseCredentialTypeAzureShared         CouchbaseCredentialType = "azureShared"
+	CouchbaseCredentialTypeAzureAD             CouchbaseCredentialType = "azureAd"
+	CouchbaseCredentialTypeAzureSAS            CouchbaseCredentialType = "azureSas"
+	CouchbaseCredentialTypeAzureManaged        CouchbaseCredentialType = "azureManaged"
+	CouchbaseCredentialTypeGCP                 CouchbaseCredentialType = "gcp"
+	CouchbaseCredentialTypeGCPADC              CouchbaseCredentialType = "gcpAdc"
+	CouchbaseCredentialTypeHTTP                CouchbaseCredentialType = "http"
+	CouchbaseCredentialTypeCouchbase           CouchbaseCredentialType = "couchbase"
+)
+
+// The CouchbaseCredential resource stores a credential in the credential store of
+// Couchbase Server 8.5.0+, for services to use when reaching external systems.
+// +genclient
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+// +kubebuilder:resource:categories=all;couchbase
+// +kubebuilder:resource:scope=Namespaced
+// +kubebuilder:resource:shortName=cbcred
+// +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="type",type="string",JSONPath=".spec.type"
+// +kubebuilder:printcolumn:name="unreconcilable",type="string",JSONPath=`.status.conditions[?(@.type=="Unreconcilable")].status`
+type CouchbaseCredential struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec CouchbaseCredentialSpec `json:"spec"`
+
+	// Status defines the observed state of the resource.
+	// +optional
+	Status CouchbaseCredentialStatus `json:"status,omitempty"`
+}
+
+// CouchbaseCredentialSpec is the specification of a credential.
+type CouchbaseCredentialSpec struct {
+	// ID is the credential's identifier in Couchbase Server, which may be a path such as
+	// "backup/aws/prod". It defaults to the resource name and cannot be changed.
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_./-]+$`
+	ID string `json:"id,omitempty"`
+
+	// Type is the kind of credential. It cannot be changed.
+	Type CouchbaseCredentialType `json:"type"`
+
+	// Secret is the name of a Kubernetes secret holding the credential's fields, keyed
+	// by the field names Couchbase Server uses for the type. It is required for every
+	// type except azureManaged and gcpAdc.
+	Secret string `json:"secret,omitempty"`
+
+	// Description is a free text description of the credential.
+	Description string `json:"description,omitempty"`
+
+	// ExpiresAt is when the credential stops being usable. It must be at least 5 minutes
+	// in the future. When omitted, the credential does not expire.
+	ExpiresAt *metav1.Time `json:"expiresAt,omitempty"`
+
+	// Guardrails restricts how the credential may be used.
+	Guardrails *CouchbaseCredentialGuardrails `json:"guardrails,omitempty"`
+}
+
+// CouchbaseCredentialGuardrails restricts how a credential may be used.
+type CouchbaseCredentialGuardrails struct {
+	// AllowedServices lists the services an end user may consume the credential through.
+	AllowedServices []CouchbaseCredentialService `json:"allowedServices,omitempty"`
+
+	// URLWhitelist restricts the URLs the credential may be used against.
+	URLWhitelist *CouchbaseCredentialURLWhitelist `json:"urlWhitelist,omitempty"`
+}
+
+// CouchbaseCredentialURLWhitelist restricts the URLs a credential may be used against.
+type CouchbaseCredentialURLWhitelist struct {
+	// AllAccess permits every URL.
+	AllAccess bool `json:"allAccess,omitempty"`
+
+	// AllowedURLs lists the http or https URLs that are permitted.
+	AllowedURLs []string `json:"allowedUrls,omitempty"`
+
+	// DisallowedURLs lists the http or https URLs that are blocked.
+	DisallowedURLs []string `json:"disallowedUrls,omitempty"`
+}
+
+// CouchbaseCredentialStatus is the observed state of a CouchbaseCredential.
+type CouchbaseCredentialStatus struct {
+	// Conditions is the set of status conditions for this resource. A resource
+	// selected by more than one CouchbaseCluster carries one entry per cluster,
+	// each identified by a prefix on the condition message.
+	// +optional
+	// +listType=atomic
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Clusters records what each CouchbaseCluster last applied.
+	// +optional
+	// +listType=map
+	// +listMapKey=cluster
+	Clusters []CouchbaseCredentialClusterStatus `json:"clusters,omitempty"`
+}
+
+// CouchbaseCredentialClusterStatus is the state of a credential on one cluster.
+type CouchbaseCredentialClusterStatus struct {
+	// Cluster is the name of the CouchbaseCluster.
+	Cluster string `json:"cluster"`
+
+	// ID is the identifier the credential was stored under.
+	ID string `json:"id"`
+
+	// ObservedGeneration is the generation of the resource that was last applied.
+	ObservedGeneration int64 `json:"observedGeneration"`
+
+	// SecretResourceVersion is the resource version of the secret that was last applied.
+	SecretResourceVersion string `json:"secretResourceVersion,omitempty"`
+
+	// PayloadVersion is the revision Couchbase Server reported after the last write.
+	PayloadVersion string `json:"payloadVersion"`
+
+	// Services lists the services granted access to the credential.
+	Services []CouchbaseCredentialService `json:"services,omitempty"`
+}
+
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+// CouchbaseCredentialList contains a list of CouchbaseCredential.
+type CouchbaseCredentialList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []CouchbaseCredential `json:"items"`
 }

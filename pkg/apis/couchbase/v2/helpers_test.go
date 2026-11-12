@@ -606,3 +606,86 @@ func TestHasNeverRun(t *testing.T) {
 		t.Errorf("expected a cluster that has run but isn't balanced to wait before it hibernates")
 	}
 }
+
+func TestCouchbaseCredentialGetCouchbaseID(t *testing.T) {
+	credential := &CouchbaseCredential{ObjectMeta: metav1.ObjectMeta{Name: "name"}}
+
+	if got := credential.GetCouchbaseID(); got != "name" {
+		t.Errorf("ID = %q, want the resource name", got)
+	}
+
+	credential.Spec.ID = "backup/aws/prod"
+
+	if got := credential.GetCouchbaseID(); got != "backup/aws/prod" {
+		t.Errorf("ID = %q, want spec.id", got)
+	}
+}
+
+func TestCouchbaseCredentialFields(t *testing.T) {
+	tests := []struct {
+		name    string
+		kind    CouchbaseCredentialType
+		data    map[string]string
+		want    map[string]interface{}
+		wantErr bool
+	}{
+		{
+			name: "aws",
+			kind: CouchbaseCredentialTypeAWS,
+			data: map[string]string{"accessKeyId": "a", "secretAccessKey": "s", "region": "r", "sessionToken": "t", "unused": "x", "endpoint": ""},
+			want: map[string]interface{}{"accessKeyId": "a", "secretAccessKey": "s", "region": "r", "sessionToken": "t"},
+		},
+		{name: "aws missing required", kind: CouchbaseCredentialTypeAWS, data: map[string]string{"accessKeyId": "a", "region": "r"}, wantErr: true},
+		{name: "aws empty required", kind: CouchbaseCredentialTypeAWS, data: map[string]string{"accessKeyId": "a", "secretAccessKey": "", "region": "r"}, wantErr: true},
+		{name: "aws instance metadata", kind: CouchbaseCredentialTypeAWSInstanceMetadata, data: map[string]string{"region": "r"}, want: map[string]interface{}{"region": "r"}},
+		{name: "aws instance metadata missing region", kind: CouchbaseCredentialTypeAWSInstanceMetadata, wantErr: true},
+		{name: "azure shared", kind: CouchbaseCredentialTypeAzureShared, data: map[string]string{"accountName": "n", "accountKey": "k"}, want: map[string]interface{}{"accountName": "n", "accountKey": "k"}},
+		{name: "azure shared missing key", kind: CouchbaseCredentialTypeAzureShared, data: map[string]string{"accountName": "n"}, wantErr: true},
+		{name: "azure ad secret", kind: CouchbaseCredentialTypeAzureAD, data: map[string]string{"clientId": "c", "tenantId": "t", "clientSecret": "s"}, want: map[string]interface{}{"clientId": "c", "tenantId": "t", "clientSecret": "s"}},
+		{name: "azure ad certificate", kind: CouchbaseCredentialTypeAzureAD, data: map[string]string{"clientId": "c", "tenantId": "t", "certificate": "p", "certPassword": "w"}, want: map[string]interface{}{"clientId": "c", "tenantId": "t", "certificate": "p", "certPassword": "w"}},
+		{name: "azure ad neither", kind: CouchbaseCredentialTypeAzureAD, data: map[string]string{"clientId": "c", "tenantId": "t"}, wantErr: true},
+		{name: "azure ad both", kind: CouchbaseCredentialTypeAzureAD, data: map[string]string{"clientId": "c", "tenantId": "t", "clientSecret": "s", "certificate": "p"}, wantErr: true},
+		{name: "azure sas", kind: CouchbaseCredentialTypeAzureSAS, data: map[string]string{"accountName": "n", "sharedAccessSignature": "s"}, want: map[string]interface{}{"accountName": "n", "sharedAccessSignature": "s"}},
+		{name: "azure sas missing signature", kind: CouchbaseCredentialTypeAzureSAS, data: map[string]string{"accountName": "n"}, wantErr: true},
+		{name: "azure managed without a secret", kind: CouchbaseCredentialTypeAzureManaged, want: map[string]interface{}{}},
+		{name: "azure managed", kind: CouchbaseCredentialTypeAzureManaged, data: map[string]string{"managedIdentityId": "m"}, want: map[string]interface{}{"managedIdentityId": "m"}},
+		{name: "gcp service account", kind: CouchbaseCredentialTypeGCP, data: map[string]string{"jsonCredentials": "{}", "region": "r"}, want: map[string]interface{}{"jsonCredentials": "{}", "region": "r"}},
+		{name: "gcp hmac", kind: CouchbaseCredentialTypeGCP, data: map[string]string{"accessKeyId": "a", "secretAccessKey": "s"}, want: map[string]interface{}{"accessKeyId": "a", "secretAccessKey": "s"}},
+		{name: "gcp neither", kind: CouchbaseCredentialTypeGCP, wantErr: true},
+		{name: "gcp both", kind: CouchbaseCredentialTypeGCP, data: map[string]string{"jsonCredentials": "{}", "accessKeyId": "a"}, wantErr: true},
+		{name: "gcp half hmac", kind: CouchbaseCredentialTypeGCP, data: map[string]string{"accessKeyId": "a"}, wantErr: true},
+		{name: "gcp adc", kind: CouchbaseCredentialTypeGCPADC, data: map[string]string{"unused": "x"}, want: map[string]interface{}{}},
+		{name: "http basic", kind: CouchbaseCredentialTypeHTTP, data: map[string]string{"authScheme": "basic", "username": "u", "password": "p"}, want: map[string]interface{}{"authScheme": "basic", "username": "u", "password": "p"}},
+		{name: "http basic missing password", kind: CouchbaseCredentialTypeHTTP, data: map[string]string{"authScheme": "basic", "username": "u"}, wantErr: true},
+		{name: "http bearer", kind: CouchbaseCredentialTypeHTTP, data: map[string]string{"authScheme": "bearer", "token": "t", "skipVerify": "true"}, want: map[string]interface{}{"authScheme": "bearer", "token": "t", "skipVerify": true}},
+		{name: "http bearer missing token", kind: CouchbaseCredentialTypeHTTP, data: map[string]string{"authScheme": "bearer"}, wantErr: true},
+		{name: "http mtls", kind: CouchbaseCredentialTypeHTTP, data: map[string]string{"authScheme": "mtls", "certificate": "c", "privateKey": "k", "skipVerify": "false"}, want: map[string]interface{}{"authScheme": "mtls", "certificate": "c", "privateKey": "k", "skipVerify": false}},
+		{name: "http mtls missing key", kind: CouchbaseCredentialTypeHTTP, data: map[string]string{"authScheme": "mtls", "certificate": "c"}, wantErr: true},
+		{name: "http unknown scheme", kind: CouchbaseCredentialTypeHTTP, data: map[string]string{"authScheme": "digest"}, wantErr: true},
+		{name: "http bad skipVerify", kind: CouchbaseCredentialTypeHTTP, data: map[string]string{"authScheme": "bearer", "token": "t", "skipVerify": "yes"}, wantErr: true},
+		{name: "couchbase", kind: CouchbaseCredentialTypeCouchbase, data: map[string]string{"encryptionType": "full", "username": "u", "password": "p"}, want: map[string]interface{}{"encryptionType": "full", "username": "u", "password": "p"}},
+		{name: "couchbase unknown encryption", kind: CouchbaseCredentialTypeCouchbase, data: map[string]string{"encryptionType": "some"}, wantErr: true},
+		{name: "couchbase missing encryption", kind: CouchbaseCredentialTypeCouchbase, data: map[string]string{"username": "u"}, wantErr: true},
+		{name: "unknown type", kind: "other", wantErr: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			data := map[string][]byte{}
+			for key, value := range test.data {
+				data[key] = []byte(value)
+			}
+
+			credential := &CouchbaseCredential{Spec: CouchbaseCredentialSpec{Type: test.kind}}
+
+			got, err := credential.Fields(data)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("error = %v, wantErr %v", err, test.wantErr)
+			}
+
+			if !test.wantErr && !reflect.DeepEqual(got, test.want) {
+				t.Errorf("fields = %v, want %v", got, test.want)
+			}
+		})
+	}
+}

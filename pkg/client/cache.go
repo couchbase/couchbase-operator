@@ -1393,3 +1393,58 @@ func (c *CouchbaseEncryptionKeyCache) Update(resource *couchbasev2.CouchbaseEncr
 func (c *CouchbaseEncryptionKeyCache) stop() {
 	c.resourceCache.stop()
 }
+
+// CouchbaseCredentialCache is a wrapper around a resourceCache that provides concrete typing for
+// CouchbaseCredential resources.
+type CouchbaseCredentialCache struct {
+	resourceCache *resourceCache
+	namespace     string
+}
+
+// newCouchbaseCredentialCache creates a new synchronized cache for CouchbaseCredential resources.
+func newCouchbaseCredentialCache(ctx context.Context, client couchbaseclientv2.Interface, namespace string) (*CouchbaseCredentialCache, error) {
+	selector := labels.Everything()
+
+	resourceCache, err := newResourceCache(ctx, client.CouchbaseV2().RESTClient(), &couchbasev2.CouchbaseCredential{}, selector, couchbasev2.CredentialCRDResourcePlural, namespace)
+	if err != nil {
+		return nil, err
+	}
+
+	return &CouchbaseCredentialCache{
+		resourceCache: resourceCache,
+		namespace:     namespace,
+	}, nil
+}
+
+// Get returns the requested couchbasecredential based on name.
+func (c *CouchbaseCredentialCache) Get(name string) (*couchbasev2.CouchbaseCredential, bool) {
+	key := c.namespace + "/" + name
+
+	// Cannot error
+	obj, exists, _ := c.resourceCache.informer.GetStore().GetByKey(key)
+	if !exists {
+		return nil, exists
+	}
+
+	return obj.(*couchbasev2.CouchbaseCredential), true
+}
+
+// List returns all couchbasecredentials.
+func (c *CouchbaseCredentialCache) List() (resources []*couchbasev2.CouchbaseCredential) {
+	objs := c.resourceCache.informer.GetStore().List()
+	for _, obj := range objs {
+		resources = append(resources, obj.(*couchbasev2.CouchbaseCredential))
+	}
+
+	return
+}
+
+// Update updates the couchbasecredential in the cache.
+func (c *CouchbaseCredentialCache) Update(resource *couchbasev2.CouchbaseCredential) error {
+	return c.resourceCache.informer.GetStore().Update(resource)
+}
+
+// stop stops the cache synchronization and frees resources.
+func (c *CouchbaseCredentialCache) stop() {
+	c.resourceCache.stop()
+}

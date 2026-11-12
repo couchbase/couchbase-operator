@@ -112,13 +112,13 @@ func convertCouchbaseBucketToAPIBucket(bucket *couchbaseutil.Bucket, namer Bucke
 		// the feature, so the rest are non nil only when it is, and are left nil here otherwise.
 		if bucket.ContinuousBackupEnabled != nil {
 			cbBucket.Spec.ContinuousBackup = &couchbasev2.ContinuousBackupSettings{
-				Enabled:           bucket.ContinuousBackupEnabled,
-				Location:          bucket.ContinuousBackupLocation,
-				Interval:          bucket.ContinuousBackupInterval,
-				RetentionPeriod:   bucket.ContinuousBackupRetentionPeriod,
-				KmsKeyURL:         bucket.ContinuousBackupKmKeyURL,
-				KmsCredentialID:   bucket.ContinuousBackupKmCredID,
-				CloudCredentialID: bucket.ContinuousBackupCloudStorageCredID,
+				Enabled:         bucket.ContinuousBackupEnabled,
+				Location:        bucket.ContinuousBackupLocation,
+				Interval:        bucket.ContinuousBackupInterval,
+				RetentionPeriod: bucket.ContinuousBackupRetentionPeriod,
+				KmsKeyURL:       bucket.ContinuousBackupKmKeyURL,
+				KmsCredential:   bucket.ContinuousBackupKmCredID,
+				CloudCredential: bucket.ContinuousBackupCloudStorageCredID,
 			}
 		}
 	}

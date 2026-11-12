@@ -81,6 +81,8 @@ type KubeAbstraction interface { //nolint: interfacebloat
 	GetCouchbaseScopeGroups(string, *metav1.LabelSelector) (*couchbasev2.CouchbaseScopeGroupList, error)
 	// GetCouchbaseEncryptionKeys returns all encryption keys for a specified selector.
 	GetCouchbaseEncryptionKeys(string, *metav1.LabelSelector) (*couchbasev2.CouchbaseEncryptionKeyList, error)
+	// GetCouchbaseCredentials returns all credentials for a specified selector.
+	GetCouchbaseCredentials(string, *couchbasev2.ObjectSelector) (*couchbasev2.CouchbaseCredentialList, error)
 	// GetCouchbaseMigrationeplications returns all migration replications for a specified selector.
 	GetCouchbaseMigrationReplications(string, *metav1.LabelSelector) (*couchbasev2.CouchbaseMigrationReplicationList, error)
 }
@@ -401,6 +403,17 @@ func (ab *kubeAbstractionImpl) GetCouchbaseEncryptionKeys(namespace string, sele
 	}
 
 	return ab.cache.GetEncryptionKeys(namespace, selector)
+}
+
+// GetCouchbaseCredentials returns all credentials for a specified selector.
+func (ab *kubeAbstractionImpl) GetCouchbaseCredentials(namespace string, selector *couchbasev2.ObjectSelector) (*couchbasev2.CouchbaseCredentialList, error) {
+	if err := ab.cache.InitCredentialCache(namespace, func() (*couchbasev2.CouchbaseCredentialList, error) {
+		return ab.couchbaseClient.CouchbaseV2().CouchbaseCredentials(namespace).List(context.Background(), metav1.ListOptions{})
+	}); err != nil {
+		return nil, err
+	}
+
+	return ab.cache.GetCredentials(namespace, selector)
 }
 
 // ValidatorOptions are configurable, as opposed to required, bits of the

@@ -840,11 +840,11 @@ func TestSetBucketContinuousBackupSettings(t *testing.T) {
 		{
 			name: "explicitly disabled with everything else set",
 			settings: &couchbasev2.ContinuousBackupSettings{
-				Enabled:           boolValue(false),
-				Location:          strPtr("s3://a-bucket"),
-				Interval:          uint32Ptr(10),
-				RetentionPeriod:   uint32Ptr(24),
-				CloudCredentialID: strPtr("cloud-1"),
+				Enabled:         boolValue(false),
+				Location:        strPtr("s3://a-bucket"),
+				Interval:        uint32Ptr(10),
+				RetentionPeriod: uint32Ptr(24),
+				CloudCredential: strPtr("cloud-1"),
 			},
 			expected: couchbaseutil.Bucket{ContinuousBackupEnabled: boolValue(false)},
 		},
@@ -867,13 +867,13 @@ func TestSetBucketContinuousBackupSettings(t *testing.T) {
 		{
 			name: "enabled with every field set",
 			settings: &couchbasev2.ContinuousBackupSettings{
-				Enabled:           boolValue(true),
-				Location:          strPtr("s3://a-bucket/prefix"),
-				Interval:          uint32Ptr(10),
-				RetentionPeriod:   uint32Ptr(24),
-				KmsKeyURL:         strPtr("awskms://a-key"),
-				KmsCredentialID:   strPtr("kms-1"),
-				CloudCredentialID: strPtr("cloud-1"),
+				Enabled:         boolValue(true),
+				Location:        strPtr("s3://a-bucket/prefix"),
+				Interval:        uint32Ptr(10),
+				RetentionPeriod: uint32Ptr(24),
+				KmsKeyURL:       strPtr("awskms://a-key"),
+				KmsCredential:   strPtr("kms-1"),
+				CloudCredential: strPtr("cloud-1"),
 			},
 			expected: couchbaseutil.Bucket{
 				ContinuousBackupEnabled:            boolValue(true),
@@ -892,7 +892,7 @@ func TestSetBucketContinuousBackupSettings(t *testing.T) {
 			t.Parallel()
 
 			bucket := couchbaseutil.Bucket{}
-			setBucketContinuousBackupSettings(&bucket, test.settings)
+			setBucketContinuousBackupSettings(&bucket, test.settings, func(name string) string { return name })
 
 			if !reflect.DeepEqual(bucket, test.expected) {
 				t.Fatalf("expected %+v, got %+v", test.expected, bucket)

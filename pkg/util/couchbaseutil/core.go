@@ -287,7 +287,7 @@ func (c *Client) Patch(r *Request, host string) error {
 
 	req.Header.Set(HeaderContentType, ContentTypeURLEncoded)
 
-	return c.doRequest(req, r.Body, r.Result)
+	return c.doRequest(req, r.logBody(), r.Result)
 }
 
 func (c *Client) Get(r *Request, host string) error {
@@ -311,7 +311,7 @@ func (c *Client) Post(r *Request, host string) error {
 
 	req.Header.Set(HeaderContentType, ContentTypeURLEncoded)
 
-	return c.doRequest(req, r.Body, r.Result)
+	return c.doRequest(req, r.logBody(), r.Result)
 }
 
 func (c *Client) PostJSON(r *Request, host string) error {
@@ -324,7 +324,7 @@ func (c *Client) PostJSON(r *Request, host string) error {
 
 	req.Header.Set(HeaderContentType, ContentTypeJSON)
 
-	return c.doRequest(req, r.Body, r.Result)
+	return c.doRequest(req, r.logBody(), r.Result)
 }
 
 func (c *Client) PostNoContentType(r *Request, host string) error {
@@ -335,7 +335,7 @@ func (c *Client) PostNoContentType(r *Request, host string) error {
 
 	c.setDefaultHeaders(r, req)
 
-	return c.doRequest(req, r.Body, r.Result)
+	return c.doRequest(req, r.logBody(), r.Result)
 }
 
 func (c *Client) Put(r *Request, host string) error {
@@ -348,7 +348,7 @@ func (c *Client) Put(r *Request, host string) error {
 
 	req.Header.Set(HeaderContentType, ContentTypeURLEncoded)
 
-	return c.doRequest(req, r.Body, nil)
+	return c.doRequest(req, r.logBody(), nil)
 }
 
 func (c *Client) PutJSON(r *Request, host string) error {
@@ -361,7 +361,7 @@ func (c *Client) PutJSON(r *Request, host string) error {
 
 	req.Header.Set(HeaderContentType, ContentTypeJSON)
 
-	return c.doRequest(req, r.Body, nil)
+	return c.doRequest(req, r.logBody(), nil)
 }
 
 func (c *Client) Delete(r *Request, host string) error {

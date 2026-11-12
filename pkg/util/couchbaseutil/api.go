@@ -135,6 +135,9 @@ func (c *Client) CloseIdleConnections() {
 	c.Client.CloseIdleConnections()
 }
 
+// redactedBody is logged in place of a sensitive request body.
+const redactedBody = "**********"
+
 // RequestMethod is a common HTTP call.
 type RequestMethod func(*Client, *Request, string) error
 
@@ -164,6 +167,9 @@ type Request struct {
 
 	// Authenticate sends the admin username/password.
 	Authenticate bool
+
+	// sensitive keeps the body out of the logs.
+	sensitive bool
 }
 
 // NewRequest is a terse way of creating an API request.
@@ -194,6 +200,22 @@ func (r *Request) InPlaintext() *Request {
 	r.Authenticate = false
 
 	return r
+}
+
+// Sensitive marks the request body as secret, so it is never logged.
+func (r *Request) Sensitive() *Request {
+	r.sensitive = true
+
+	return r
+}
+
+// logBody returns the body as it may be logged.
+func (r *Request) logBody() []byte {
+	if r.sensitive && r.Body != nil {
+		return []byte(redactedBody)
+	}
+
+	return r.Body
 }
 
 // RetryFor repeats the API call for a certain amount of time until it
@@ -831,25 +853,60 @@ func ListUsers(users *UserList) *Request {
 	return NewRequest((*Client).Get, "/settings/rbac/users", nil, users)
 }
 
-// backupServiceRolesPath is where the roles granted to the backup service are read and written.
-// Unlike a user's roles these belong to the service itself, which is what continuous backup runs
-// as when it reaches object storage.
-const backupServiceRolesPath = "/settings/rbac/services/backup/roles"
-
-// GetBackupServiceRoles reads the roles granted to the backup service.
-func GetBackupServiceRoles(roles *ServiceRoles) *Request {
-	return NewRequest((*Client).Get, backupServiceRolesPath, nil, roles)
+// serviceRolesPath is where the roles granted to a service itself are read and written.
+func serviceRolesPath(service string) string {
+	return "/settings/rbac/services/" + url.PathEscape(service) + "/roles"
 }
 
-// SetBackupServiceRoles replaces the roles granted to the backup service.
-//
-// This is a replacement rather than an addition: whatever is sent becomes the whole list, so the
-// caller has to include every role it wants the service to keep.
-func SetBackupServiceRoles(roles []string) *Request {
+// GetServiceRoles reads the roles granted to a service.
+func GetServiceRoles(service string, roles *ServiceRoles) *Request {
+	return NewRequest((*Client).Get, serviceRolesPath(service), nil, roles)
+}
+
+// SetServiceRoles replaces the roles granted to a service, so the caller has to include every
+// role it wants the service to keep.
+func SetServiceRoles(service string, roles []string) *Request {
 	data := url.Values{}
 	data.Set("roles", strings.Join(roles, ","))
 
-	return NewRequest((*Client).Put, backupServiceRolesPath, []byte(data.Encode()), nil)
+	return NewRequest((*Client).Put, serviceRolesPath(service), []byte(data.Encode()), nil)
+}
+
+// credentialsPath is the credential store.
+const credentialsPath = "/settings/credentials"
+
+func credentialPath(id string) string {
+	return credentialsPath + "/" + url.PathEscape(id)
+}
+
+// ListCredentials lists the credentials in the store, with their secret fields redacted.
+func ListCredentials(credentials *CredentialList) *Request {
+	return NewRequest((*Client).Get, credentialsPath, nil, credentials)
+}
+
+// CreateCredential stores a new credential.
+func CreateCredential(id string, credential *Credential) *Request {
+	body, err := json.Marshal(credential)
+	if err != nil {
+		return NewRequestError(err)
+	}
+
+	return NewRequest((*Client).PostJSON, credentialPath(id), body, nil).Sensitive()
+}
+
+// UpdateCredential replaces a stored credential.
+func UpdateCredential(id string, credential *Credential) *Request {
+	body, err := json.Marshal(credential)
+	if err != nil {
+		return NewRequestError(err)
+	}
+
+	return NewRequest((*Client).PutJSON, credentialPath(id), body, nil).Sensitive()
+}
+
+// DeleteCredential removes a stored credential, and with it every grant that names it.
+func DeleteCredential(id string) *Request {
+	return NewRequest((*Client).Delete, credentialPath(id), nil, nil)
 }
 
 // CreateUser creates a new user.

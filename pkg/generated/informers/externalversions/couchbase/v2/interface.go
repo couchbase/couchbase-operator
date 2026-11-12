@@ -31,6 +31,8 @@ type Interface interface {
 	CouchbaseCollections() TypedCouchbaseCollectionInformer
 	// CouchbaseCollectionGroups returns a CouchbaseCollectionGroupInformer.
 	CouchbaseCollectionGroups() TypedCouchbaseCollectionGroupInformer
+	// CouchbaseCredentials returns a CouchbaseCredentialInformer.
+	CouchbaseCredentials() TypedCouchbaseCredentialInformer
 	// CouchbaseEncryptionKeys returns a CouchbaseEncryptionKeyInformer.
 	CouchbaseEncryptionKeys() TypedCouchbaseEncryptionKeyInformer
 	// CouchbaseEphemeralBuckets returns a CouchbaseEphemeralBucketInformer.
@@ -101,6 +103,11 @@ func (v *version) CouchbaseCollections() TypedCouchbaseCollectionInformer {
 // CouchbaseCollectionGroups returns a TypedCouchbaseCollectionGroupInformer.
 func (v *version) CouchbaseCollectionGroups() TypedCouchbaseCollectionGroupInformer {
 	return &couchbaseCollectionGroupInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
+}
+
+// CouchbaseCredentials returns a TypedCouchbaseCredentialInformer.
+func (v *version) CouchbaseCredentials() TypedCouchbaseCredentialInformer {
+	return &couchbaseCredentialInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
 }
 
 // CouchbaseEncryptionKeys returns a TypedCouchbaseEncryptionKeyInformer.

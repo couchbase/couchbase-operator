@@ -432,6 +432,45 @@ func CheckManagedResourceConstraints(c *cluster.Cluster) []error {
 	errs = append(errs, rv.validateCollectionGroups()...)
 	errs = append(errs, rv.validateScopes()...)
 	errs = append(errs, rv.validateScopeGroups()...)
+	errs = append(errs, rv.validateCredentials(c.GetCouchbaseCluster())...)
+
+	return errs
+}
+
+// validateCredentials validates the credentials the cluster selects.
+func (rv *reconcileValidator) validateCredentials(cbCluster *couchbasev2.CouchbaseCluster) []error {
+	config := cbCluster.Spec.Security.Credentials
+	if config == nil {
+		return nil
+	}
+
+	selector, err := config.Selector.AsMatcher()
+	if err != nil {
+		return nil
+	}
+
+	var errs []error
+
+	for _, credential := range rv.k8s.CouchbaseCredentials.List() {
+		if !selector.Matches(credential.Name, credential.Labels) || shouldSkipValidation(credential.Annotations) {
+			continue
+		}
+
+		missing, err := validationv2.CheckConstraintsCouchbaseCredentialForReconcile(rv.v, validatable(credential), cbCluster)
+
+		if isSpecInvalid(err) {
+			rv.markUnreconcilable(couchbasev2.CredentialCRDResourceKind, credential.Name, err)
+
+			errs = append(errs, err)
+		}
+
+		if missing != "" {
+			rv.tracker.Mark(unreconcilable.Ref{Kind: couchbasev2.CredentialCRDResourceKind, Name: credential.Name},
+				unreconcilable.ReasonDependencyMissing, missing)
+
+			errs = append(errs, goerrors.New(missing))
+		}
+	}
 
 	return errs
 }
@@ -826,6 +865,7 @@ func ValidateBucketsInAbeyance(currentCluster *cluster.Cluster) []error {
 	errs = append(errs, rv.holdBucketsOverMemoryQuota(currentCluster)...)
 	errs = append(errs, rv.holdBucketsBelowMinReplicas(cbCluster)...)
 	errs = append(errs, rv.holdBucketsMissingEncryptionKeys(cbCluster)...)
+	errs = append(errs, rv.holdBucketsMissingCredentials(cbCluster)...)
 
 	return errs
 }
@@ -872,6 +912,29 @@ func (rv *reconcileValidator) holdBucketsBelowMinReplicas(cbCluster *couchbasev2
 // that does not exist yet.
 func (rv *reconcileValidator) holdBucketsMissingEncryptionKeys(cbCluster *couchbasev2.CouchbaseCluster) []error {
 	held, err := validationv2.CheckConstraintBucketEncryptionKeysForReconcile(rv.v, cbCluster)
+	if isIndeterminateError(err) {
+		return nil
+	}
+
+	errs := rv.markHeldBuckets(held, unreconcilable.ReasonDependencyMissing)
+
+	if err != nil {
+		errs = append(errs, err)
+	}
+
+	return errs
+}
+
+// holdBucketsMissingCredentials holds any bucket whose continuous backup names a
+// CouchbaseCredential the cluster does not select, or one that is Unreconcilable and has never
+// been stored by this cluster.
+func (rv *reconcileValidator) holdBucketsMissingCredentials(cbCluster *couchbasev2.CouchbaseCluster) []error {
+	unusable := func(credential *couchbasev2.CouchbaseCredential) bool {
+		return rv.tracker.IsSkipped(couchbasev2.CredentialCRDResourceKind, credential.Name) &&
+			credential.GetClusterStatus(cbCluster.Name) == nil
+	}
+
+	held, err := validationv2.CheckConstraintBucketCredentialsForReconcile(rv.v, cbCluster, unusable)
 	if isIndeterminateError(err) {
 		return nil
 	}

@@ -38,6 +38,7 @@ type operatorCacheAdapter struct {
 	backupRestores        *client.CouchbaseBackupRestoreCache
 	migrationReplications *client.CouchbaseMigrationReplicationCache
 	encryptionKeys        *client.CouchbaseEncryptionKeyCache
+	credentials           *client.CouchbaseCredentialCache
 	vtypes.GroupVersionCache
 }
 
@@ -58,6 +59,7 @@ func newOperatorCacheAdapter(k8s *client.Client) *operatorCacheAdapter {
 		backupRestores:        k8s.CouchbaseBackupRestores,
 		migrationReplications: k8s.CouchbaseMigrationReplications,
 		encryptionKeys:        k8s.CouchbaseEncryptionKeys,
+		credentials:           k8s.CouchbaseCredentials,
 	}
 }
 
@@ -410,4 +412,18 @@ func (a *operatorCacheAdapter) GetEncryptionKeys(_ string, selector *metav1.Labe
 		return nil, err
 	}
 	return &couchbasev2.CouchbaseEncryptionKeyList{Items: items}, nil
+}
+
+// Noop.
+func (a *operatorCacheAdapter) InitCredentialCache(_ string, _ func() (*couchbasev2.CouchbaseCredentialList, error)) error {
+	return nil
+}
+
+func (a *operatorCacheAdapter) GetCredentials(_ string, selector *couchbasev2.ObjectSelector) (*couchbasev2.CouchbaseCredentialList, error) {
+	items, err := listFilteredByObjectSelector(a.credentials.List(), selector)
+	if err != nil {
+		return nil, err
+	}
+
+	return &couchbasev2.CouchbaseCredentialList{Items: items}, nil
 }

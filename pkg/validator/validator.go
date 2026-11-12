@@ -73,6 +73,8 @@ func CheckConstraints(v *types.Validator, resource runtime.Object) ([]string, er
 		return []string{}, validationv2.CheckConstraintsScopeGroup(v, t)
 	case *couchbasev2.CouchbaseEncryptionKey:
 		return validationv2.CheckConstraintsEncryptionKey(v, t)
+	case *couchbasev2.CouchbaseCredential:
+		return validationv2.CheckConstraintsCouchbaseCredential(v, t)
 	}
 
 	return nil, nil
@@ -127,6 +129,10 @@ func CheckImmutableFields(current, updated runtime.Object) error {
 	case *couchbasev2.CouchbaseUser:
 		if t2, ok := updated.(*couchbasev2.CouchbaseUser); ok {
 			return validationv2.CheckImmutableFieldsUser(t, t2)
+		}
+	case *couchbasev2.CouchbaseCredential:
+		if t2, ok := updated.(*couchbasev2.CouchbaseCredential); ok {
+			return validationv2.CheckImmutableFieldsCredential(t, t2)
 		}
 	}
 

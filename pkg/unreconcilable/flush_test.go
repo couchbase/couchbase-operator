@@ -121,7 +121,7 @@ func TestFlushWritesThroughStatusSubresource(t *testing.T) {
 }
 
 // TestFlushIsSilentInSteadyState is the load-bearing guard. The cluster requeues
-// every ten seconds across fourteen kinds, so a cycle with nothing new to say
+// every ten seconds across fifteen kinds, so a cycle with nothing new to say
 // had better say nothing at all.
 func TestFlushIsSilentInSteadyState(t *testing.T) {
 	bucket := newBucket("cr")
@@ -422,6 +422,7 @@ func TestAdaptersCoverEveryInScopeKind(t *testing.T) {
 		couchbasev2.BackupCRDResourceKind,
 		couchbasev2.BackupRestoreCRDResourceKind,
 		couchbasev2.AutoscalerCRDResourceKind,
+		couchbasev2.CredentialCRDResourceKind,
 	}
 
 	byKind := map[string]adapter{}

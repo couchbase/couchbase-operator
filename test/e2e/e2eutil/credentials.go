@@ -11,113 +11,222 @@ licenses/APL2.txt.
 package e2eutil
 
 import (
-	"encoding/json"
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	couchbasev2 "github.com/couchbase/couchbase-operator/pkg/apis/couchbase/v2"
+	"github.com/couchbase/couchbase-operator/pkg/util/couchbaseutil"
+	"github.com/couchbase/couchbase-operator/pkg/util/retryutil"
 	"github.com/couchbase/couchbase-operator/test/e2e/types"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// ServerCredentialTypeAWS is the credential type Couchbase Server uses for S3 and anything else
-// reached with AWS credentials.
-const ServerCredentialTypeAWS = "aws"
+// NewAWSCredentialSecret returns a secret holding AWS keys for a CouchbaseCredential.  Pass an
+// empty session token for long lived access keys.
+func NewAWSCredentialSecret(name, accessKeyID, secretAccessKey, region, sessionToken string) *corev1.Secret {
+	data := map[string][]byte{
+		"accessKeyId":     []byte(accessKeyID),
+		"secretAccessKey": []byte(secretAccessKey),
+		"region":          []byte(region),
+	}
 
-// ServerCredential is an entry in Couchbase Server's credential store, held under
-// /settings/credentials/<id>.
-//
-// The store exists so that features which reach outside the cluster, continuous backup to object
-// storage among them, can refer to a credential by name rather than carrying the secret itself.
-// The operator never sees the secret: a bucket names the credential ID and the server resolves it.
-type ServerCredential struct {
-	Type       string                     `json:"type"`
-	Fields     ServerCredentialFields     `json:"fields"`
-	Guardrails ServerCredentialGuardrails `json:"guardrails"`
+	if sessionToken != "" {
+		data["sessionToken"] = []byte(sessionToken)
+	}
+
+	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name}, Data: data}
 }
 
-// ServerCredentialFields carries the credential itself.  The field names are the server's, not the
-// operator's, and differ from the ones used in CouchbaseCluster secrets.
-type ServerCredentialFields struct {
-	AccessKeyID     string `json:"accessKeyId"`
-	SecretAccessKey string `json:"secretAccessKey"`
-	Region          string `json:"region"`
-
-	// SessionToken is only present for temporary credentials.  Sending it empty is not the same
-	// as leaving it out, so it is omitted when unset.
-	SessionToken string `json:"sessionToken,omitempty"`
-}
-
-// ServerCredentialGuardrails restricts what a credential may be used to reach.
-type ServerCredentialGuardrails struct {
-	URLWhitelist ServerCredentialURLWhitelist `json:"urlWhitelist"`
-}
-
-// ServerCredentialURLWhitelist is the set of URLs a credential may be used against.
-type ServerCredentialURLWhitelist struct {
-	// AllAccess lifts the restriction entirely.  Tests set this because the bucket they write to
-	// is supplied from outside and its URL is not known when the credential is created.
-	AllAccess bool `json:"allAccess"`
-}
-
-// NewAWSServerCredential builds an AWS credential with no URL restriction.  Pass an empty session
-// token for long lived access keys.
-func NewAWSServerCredential(accessKeyID, secretAccessKey, region, sessionToken string) ServerCredential {
-	return ServerCredential{
-		Type: ServerCredentialTypeAWS,
-		Fields: ServerCredentialFields{
-			AccessKeyID:     accessKeyID,
-			SecretAccessKey: secretAccessKey,
-			Region:          region,
-			SessionToken:    sessionToken,
-		},
-		Guardrails: ServerCredentialGuardrails{
-			URLWhitelist: ServerCredentialURLWhitelist{AllAccess: true},
+// NewAWSCredential returns an AWS CouchbaseCredential reading the named secret, usable against
+// any URL.
+func NewAWSCredential(name, secret string) *couchbasev2.CouchbaseCredential {
+	return &couchbasev2.CouchbaseCredential{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: couchbasev2.CouchbaseCredentialSpec{
+			Type:   couchbasev2.CouchbaseCredentialTypeAWS,
+			Secret: secret,
+			Guardrails: &couchbasev2.CouchbaseCredentialGuardrails{
+				URLWhitelist: &couchbasev2.CouchbaseCredentialURLWhitelist{AllAccess: true},
+			},
 		},
 	}
 }
 
-// CreateServerCredential stores a credential in the cluster under the given ID, replacing any
-// credential already held under it.
-//
-// Storing the credential is all this does.  Granting the backup service credential_consumer for it
-// is the operator's job, which it does while reconciling any bucket that names the credential, so
-// doing it here as well would only mask a regression in that.
-func CreateServerCredential(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, id string, credential ServerCredential) error {
-	client := MustCreateAdminConsoleClient(t, k8s, cluster)
+// MustNewAWSCredential creates an AWS CouchbaseCredential and the secret it reads, both with
+// the given name.
+func MustNewAWSCredential(t *testing.T, k8s *types.Cluster, name, accessKeyID, secretAccessKey, region, sessionToken string) *couchbasev2.CouchbaseCredential {
+	MustCreateSecret(t, k8s, NewAWSCredentialSecret(name, accessKeyID, secretAccessKey, region, sessionToken))
 
-	body, err := json.Marshal(credential)
+	return MustNewCredential(t, k8s, NewAWSCredential(name, name))
+}
+
+func MustNewCredential(t *testing.T, k8s *types.Cluster, credential *couchbasev2.CouchbaseCredential) *couchbasev2.CouchbaseCredential {
+	created, err := k8s.CRClient.CouchbaseV2().CouchbaseCredentials(k8s.Namespace).Create(context.Background(), credential, metav1.CreateOptions{})
 	if err != nil {
-		return err
-	}
-
-	request := newRequest("/settings/credentials/"+id, body, nil)
-
-	return client.client.PostJSON(request, client.host)
-}
-
-// DeleteServerCredential removes a credential from the cluster.
-func DeleteServerCredential(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, id string) error {
-	client := MustCreateAdminConsoleClient(t, k8s, cluster)
-
-	request := newRequest("/settings/credentials/"+id, nil, nil)
-
-	return client.client.Delete(request, client.host)
-}
-
-// MustCreateServerCredential stores a credential and returns a function that removes it again.
-//
-// The credential outlives the resources that use it, so removing it is the caller's job.  Deleting
-// it while a bucket still names it would leave that bucket unable to reach its storage, so call
-// the returned function only once those are gone, or at the end of the test.
-func MustCreateServerCredential(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, id string, credential ServerCredential) func() {
-	if err := CreateServerCredential(t, k8s, cluster, id, credential); err != nil {
 		Die(t, err)
 	}
 
-	return func() {
-		// Deliberately not fatal.  This runs during teardown, where the cluster may already be on
-		// its way out, and failing here would mask whatever the test was actually reporting.
-		if err := DeleteServerCredential(t, k8s, cluster, id); err != nil {
-			t.Logf("unable to delete server credential %q: %v", id, err)
+	return created
+}
+
+func GetCredential(k8s *types.Cluster, name string) (*couchbasev2.CouchbaseCredential, error) {
+	return k8s.CRClient.CouchbaseV2().CouchbaseCredentials(k8s.Namespace).Get(context.Background(), name, metav1.GetOptions{})
+}
+
+func MustDeleteCredential(t *testing.T, k8s *types.Cluster, name string) {
+	if err := k8s.CRClient.CouchbaseV2().CouchbaseCredentials(k8s.Namespace).Delete(context.Background(), name, metav1.DeleteOptions{}); err != nil {
+		Die(t, err)
+	}
+}
+
+// GetServerCredential returns the credential the cluster stores under the ID, or nil if there is none.
+func GetServerCredential(k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, id string) (*couchbaseutil.CredentialInfo, error) {
+	client, err := CreateAdminConsoleClient(k8s, cluster)
+	if err != nil {
+		return nil, err
+	}
+
+	list := couchbaseutil.CredentialList{}
+	if err := couchbaseutil.ListCredentials(&list).On(client.client, client.host); err != nil {
+		return nil, err
+	}
+
+	for i := range list.Credentials {
+		if list.Credentials[i].ID == id {
+			return &list.Credentials[i], nil
+		}
+	}
+
+	return nil, nil
+}
+
+// MustWaitForCredentialStored waits until the cluster has stored the current generation of the
+// credential and its status matches what the server holds, and returns the stored credential.
+func MustWaitForCredentialStored(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, name string, timeout time.Duration) *couchbaseutil.CredentialInfo {
+	var info *couchbaseutil.CredentialInfo
+
+	err := retryutil.RetryFor(timeout, func() error {
+		credential, err := GetCredential(k8s, name)
+		if err != nil {
+			return err
+		}
+
+		status := credential.GetClusterStatus(cluster.Name)
+		if status == nil || status.ObservedGeneration != credential.Generation {
+			return fmt.Errorf("credential %s is not stored by cluster %s", name, cluster.Name)
+		}
+
+		if info, err = GetServerCredential(k8s, cluster, status.ID); err != nil {
+			return err
+		}
+
+		if info == nil || info.Meta.PayloadVersion != status.PayloadVersion {
+			return fmt.Errorf("credential %s is not in sync on cluster %s", status.ID, cluster.Name)
+		}
+
+		return nil
+	})
+	if err != nil {
+		Die(t, err)
+	}
+
+	return info
+}
+
+// MustWaitForServerCredentialDeleted waits until the cluster holds no credential under the ID.
+func MustWaitForServerCredentialDeleted(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, id string, timeout time.Duration) {
+	err := retryutil.RetryFor(timeout, func() error {
+		info, err := GetServerCredential(k8s, cluster, id)
+		if err != nil {
+			return err
+		}
+
+		if info != nil {
+			return fmt.Errorf("credential %s is still stored", id)
+		}
+
+		return nil
+	})
+	if err != nil {
+		Die(t, err)
+	}
+}
+
+// MustDeleteServerCredential deletes a credential directly on the server.
+func MustDeleteServerCredential(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, id string) {
+	client := MustCreateAdminConsoleClient(t, k8s, cluster)
+
+	if err := couchbaseutil.DeleteCredential(id).On(client.client, client.host); err != nil {
+		Die(t, err)
+	}
+}
+
+// MustUpdateServerCredential replaces a credential directly on the server.
+func MustUpdateServerCredential(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, id string, credential *couchbaseutil.Credential) {
+	client := MustCreateAdminConsoleClient(t, k8s, cluster)
+
+	if err := couchbaseutil.UpdateCredential(id, credential).On(client.client, client.host); err != nil {
+		Die(t, err)
+	}
+}
+
+// ServiceCredentialIDs returns the credentials a service has been granted credential_consumer for.
+func ServiceCredentialIDs(k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, service string) ([]string, error) {
+	client, err := CreateAdminConsoleClient(k8s, cluster)
+	if err != nil {
+		return nil, err
+	}
+
+	roles := couchbaseutil.ServiceRoles{}
+	if err := couchbaseutil.GetServiceRoles(service, &roles).On(client.client, client.host); err != nil {
+		return nil, err
+	}
+
+	return slices.Sorted(maps.Keys(roles.CredentialIDs())), nil
+}
+
+// MustWaitForServiceCredentials waits until a service has been granted exactly the credentials given.
+func MustWaitForServiceCredentials(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, service string, ids []string, timeout time.Duration) {
+	want := slices.Sorted(slices.Values(ids))
+
+	err := retryutil.RetryFor(timeout, func() error {
+		got, err := ServiceCredentialIDs(k8s, cluster, service)
+		if err != nil {
+			return err
+		}
+
+		if !slices.Equal(got, want) {
+			return fmt.Errorf("service %s has credentials %v, want %v", service, got, want)
+		}
+
+		return nil
+	})
+	if err != nil {
+		Die(t, err)
+	}
+}
+
+// MustNotFindOperatorLog fails if any Operator log line contains the text.
+func MustNotFindOperatorLog(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, text string) {
+	pods, err := k8s.KubeClient.CoreV1().Pods(k8s.Namespace).List(context.Background(), metav1.ListOptions{LabelSelector: "app=couchbase-operator"})
+	if err != nil {
+		Die(t, err)
+	}
+
+	for _, pod := range pods.Items {
+		logs, err := getLogsOfContainerInPod(k8s, cluster, pod.Name, "couchbase-operator")
+		if err != nil {
+			Die(t, err)
+		}
+
+		if strings.Contains(logs, text) {
+			Die(t, fmt.Errorf("operator pod %s logged text it must not", pod.Name))
 		}
 	}
 }
