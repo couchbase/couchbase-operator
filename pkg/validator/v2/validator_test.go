@@ -3092,3 +3092,52 @@ func TestCheckConstraintsCouchbaseUserUnusableAuthSecret(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckConstraintEncryptionKeysOtherVersion checks other encryption is rejected before 8.5.
+func TestCheckConstraintEncryptionKeysOtherVersion(t *testing.T) {
+	testcases := []struct {
+		name        string
+		image       string
+		expectedErr string
+	}{
+		{
+			name:        "rejected on 8.0",
+			image:       "couchbase/server:8.0.0",
+			expectedErr: "spec.security.encryptionAtRest.other requires Couchbase Server " + constants.MinimumVersionForOtherEncryptionAtRest,
+		},
+		{
+			name:  "allowed on 8.5",
+			image: "couchbase/server:" + constants.MinimumVersionForOtherEncryptionAtRest,
+		},
+	}
+
+	for _, testcase := range testcases {
+		t.Run(testcase.name, func(t *testing.T) {
+			cluster := &couchbasev2.CouchbaseCluster{
+				ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: "default"},
+				Spec: couchbasev2.ClusterSpec{
+					Image: testcase.image,
+				},
+			}
+
+			cluster.Spec.Security.EncryptionAtRest = &couchbasev2.EncryptionAtRestSpec{
+				Managed:       true,
+				Configuration: &couchbasev2.EncryptionAtRestUsageConfiguration{Enabled: true},
+				Other:         &couchbasev2.EncryptionAtRestUsageConfiguration{Enabled: true},
+			}
+
+			v := types.New(k8sfake.NewSimpleClientset(), couchbasefake.NewSimpleClientset(cluster), nil)
+
+			_, err := checkConstraintEncryptionKeys(v, cluster)
+
+			switch {
+			case testcase.expectedErr == "" && err != nil:
+				t.Errorf("expected no error but got: %s", err.Error())
+			case testcase.expectedErr != "" && err == nil:
+				t.Errorf("expected error containing %q but got none", testcase.expectedErr)
+			case testcase.expectedErr != "" && !strings.Contains(err.Error(), testcase.expectedErr):
+				t.Errorf("expected error containing %q but got %q", testcase.expectedErr, err.Error())
+			}
+		})
+	}
+}

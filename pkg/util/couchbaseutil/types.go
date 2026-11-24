@@ -2681,6 +2681,7 @@ const (
 	EncryptionKeyUsageKEKEncryption       = "KEK-encryption"
 	EncryptionKeyUsageLogsEncryption      = "log-encryption"
 	EncryptionKeyUsageAuditEncryption     = "audit-encryption"
+	EncryptionKeyUsageOtherEncryption     = "other-encryption"
 )
 
 const (
@@ -2962,6 +2963,7 @@ type AllEncryptionAtRestSettings struct {
 	Config EncryptionAtRestSettings `json:"config,omitempty"`
 	Audit  EncryptionAtRestSettings `json:"audit,omitempty"`
 	Log    EncryptionAtRestSettings `json:"log,omitempty"`
+	Other  EncryptionAtRestSettings `json:"other,omitempty"`
 }
 
 type PasswordPolicySettings struct {

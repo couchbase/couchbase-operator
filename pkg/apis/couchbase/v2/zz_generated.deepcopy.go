@@ -5165,6 +5165,11 @@ func (in *EncryptionAtRestSpec) DeepCopyInto(out *EncryptionAtRestSpec) {
 		*out = new(EncryptionAtRestUsageConfiguration)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.Other != nil {
+		in, out := &in.Other, &out.Other
+		*out = new(EncryptionAtRestUsageConfiguration)
+		(*in).DeepCopyInto(*out)
+	}
 	return
 }
 

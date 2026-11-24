@@ -47,6 +47,7 @@ The following is an example resource, depicting the overall structure and any de
     <<couchbaseencryptionkeys-spec-usage-configuration,configuration>>: True
     <<couchbaseencryptionkeys-spec-usage-key,key>>: True
     <<couchbaseencryptionkeys-spec-usage-log,log>>: True
+    <<couchbaseencryptionkeys-spec-usage-other,other>>: false
 ----
 
 == couchbaseencryptionkeys.apiVersion
@@ -368,7 +369,7 @@ VerifyWithSystemCA defines whether to verify with system CA.
 
 *Type*: `object`
 
-*Default*: `{'allBuckets': True, 'audit': True, 'configuration': True, 'key': True, 'log': True}`
+*Default*: `{'allBuckets': True, 'audit': True, 'configuration': True, 'key': True, 'log': True, 'other': True}`
 
 ==== Description
 
@@ -456,3 +457,15 @@ Key defines whether the key should be used for keys.
 ==== Description
 
 Log defines whether the key should be used for logs.
+
+=== couchbaseencryptionkeys.spec.usage.other
+
+==== Constraints
+
+*Type*: `boolean`
+
+==== Description
+
+Other defines whether the key should be used for service data that does not
+belong to a bucket.
+Ignored before Couchbase Server 8.5.0.

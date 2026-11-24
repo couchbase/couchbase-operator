@@ -6126,7 +6126,7 @@ func CheckConstraintsEncryptionKey(v *types.Validator, key *couchbasev2.Couchbas
 	usage := key.GetUsage()
 
 	// Check that at least one of the usage values is set
-	if !usage.Configuration && !usage.Key && !usage.Log && !usage.Audit && !usage.AllBuckets && len(usage.Buckets) == 0 {
+	if !usage.Configuration && !usage.Key && !usage.Log && !usage.Audit && !usage.Other && !usage.AllBuckets && len(usage.Buckets) == 0 {
 		errs = append(errs, fmt.Errorf("at least one usage field must be set in spec.usage"))
 	}
 
@@ -8414,8 +8414,20 @@ func checkConstraintEncryptionKeys(v *types.Validator, cluster *couchbasev2.Couc
 
 	var errs []error
 
-	// Check each kind of encrypted system data (configuration, audit, log)
+	// Check each kind of encrypted system data (configuration, audit, log, other)
 	for _, settingsType := range earutil.SettingsTypes {
+		if settingsType.SettingsFor(encryptionAtRest) != nil {
+			supported, err := cluster.IsAtLeastVersion(settingsType.MinimumVersion)
+			if err != nil {
+				return nil, err
+			}
+
+			if !supported {
+				errs = append(errs, fmt.Errorf("spec.security.encryptionAtRest.%s requires Couchbase Server %s or later", settingsType.Name, settingsType.MinimumVersion))
+				continue
+			}
+		}
+
 		if err := validateEncryptionSettings(keyMap, settingsType.SettingsFor(encryptionAtRest), settingsType); err != nil {
 			errs = append(errs, fmt.Errorf("%s encryption key validation failed: %w", settingsType.Name, err))
 		}

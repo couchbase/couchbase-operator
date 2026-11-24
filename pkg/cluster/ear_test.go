@@ -587,8 +587,27 @@ func TestGetUsageList(t *testing.T) {
 				couchbaseutil.EncryptionKeyUsageConfigEncryption,
 				couchbaseutil.EncryptionKeyUsageAuditEncryption,
 				couchbaseutil.EncryptionKeyUsageLogsEncryption,
+				couchbaseutil.EncryptionKeyUsageOtherEncryption,
 				couchbaseutil.EncryptionKeyUsageKEKEncryption,
 			},
+		},
+		{
+			name:  "nil usage on an older server leaves out other",
+			usage: nil,
+			image: oldServerImage,
+			want: []string{
+				couchbaseutil.EncryptionKeyUsageBucketEncryptionAll,
+				couchbaseutil.EncryptionKeyUsageConfigEncryption,
+				couchbaseutil.EncryptionKeyUsageAuditEncryption,
+				couchbaseutil.EncryptionKeyUsageLogsEncryption,
+				couchbaseutil.EncryptionKeyUsageKEKEncryption,
+			},
+		},
+		{
+			name:  "other usage on a new server",
+			usage: &couchbasev2.CouchbaseEncryptionKeyUsage{Other: true},
+			image: usedByServerImage,
+			want:  []string{couchbaseutil.EncryptionKeyUsageOtherEncryption},
 		},
 		{
 			name:  "bucket specific usages only",

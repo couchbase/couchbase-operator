@@ -331,6 +331,11 @@ The following is an example resource, depicting the overall structure and any de
         <<couchbaseclusters-spec-security-encryptionatrest-log-keyname,keyName>>: ""
         <<couchbaseclusters-spec-security-encryptionatrest-log-rotationinterval,rotationInterval>>: 720h
       <<couchbaseclusters-spec-security-encryptionatrest-managed,managed>>: false
+      <<couchbaseclusters-spec-security-encryptionatrest-other,other>>:
+        <<couchbaseclusters-spec-security-encryptionatrest-other-enabled,enabled>>: false
+        <<couchbaseclusters-spec-security-encryptionatrest-other-keylifetime,keyLifetime>>: 8760h
+        <<couchbaseclusters-spec-security-encryptionatrest-other-keyname,keyName>>: ""
+        <<couchbaseclusters-spec-security-encryptionatrest-other-rotationinterval,rotationInterval>>: 720h
       <<couchbaseclusters-spec-security-encryptionatrest-selector,selector>>:
         <<couchbaseclusters-spec-security-encryptionatrest-selector-matchexpressions,matchExpressions>>:
         - <<couchbaseclusters-spec-security-encryptionatrest-selector-matchexpressions-key,key>>: ""
@@ -4976,6 +4981,69 @@ Default is 30 days.
 
 Managed defines whether the operator should manage encryption at rest for the cluster.
 This includes encryption keys and encryption at rest settings.
+
+=== couchbaseclusters.spec.security.encryptionAtRest.other
+
+==== Constraints
+
+*Type*: `object`
+
+==== Description
+
+Other is the configuration for encryption at rest of service data that does not
+belong to a bucket, such as query temporary files.
+Requires Couchbase Server 8.5.0 or later.
+
+=== couchbaseclusters.spec.security.encryptionAtRest.other.enabled
+
+==== Constraints
+
+*Required*
+
+*Type*: `boolean`
+
+==== Description
+
+Enabled enables encryption at rest for the cluster.
+
+=== couchbaseclusters.spec.security.encryptionAtRest.other.keyLifetime
+
+==== Constraints
+
+*Type*: `string`
+
+*Default*: `8760h`
+
+==== Description
+
+KeyLifetime is the lifetime of the encryption key.
+Must be greater or equal to 30 days.
+Default is 365 days.
+
+=== couchbaseclusters.spec.security.encryptionAtRest.other.keyName
+
+==== Constraints
+
+*Type*: `string`
+
+==== Description
+
+Key is the name of the encryption key to use for encryption at rest.
+If not provided, the operator will use the master password.
+
+=== couchbaseclusters.spec.security.encryptionAtRest.other.rotationInterval
+
+==== Constraints
+
+*Type*: `string`
+
+*Default*: `720h`
+
+==== Description
+
+RotationInterval is the interval at which the encryption key will be rotated.
+Must be greater or equal to 7 days.
+Default is 30 days.
 
 === couchbaseclusters.spec.security.encryptionAtRest.selector
 

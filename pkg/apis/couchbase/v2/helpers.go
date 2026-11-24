@@ -2077,6 +2077,7 @@ func (k *CouchbaseEncryptionKey) GetUsage() CouchbaseEncryptionKeyUsage {
 			Key:           true,
 			Log:           true,
 			Audit:         true,
+			Other:         true,
 			AllBuckets:    true,
 		}
 	}

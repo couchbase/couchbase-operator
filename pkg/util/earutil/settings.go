@@ -38,6 +38,9 @@ type SettingsType struct {
 
 	// KeyAllows reports whether a key's spec.usage permits encrypting this type.
 	KeyAllows func(couchbasev2.CouchbaseEncryptionKeyUsage) bool
+
+	// MinimumVersion is the first Couchbase Server release with this type.
+	MinimumVersion string
 }
 
 // SettingsTypes lists every settings type, in the order they are reconciled.
@@ -49,7 +52,8 @@ var SettingsTypes = []SettingsType{
 		Spec: func(s *couchbasev2.EncryptionAtRestSpec) *couchbasev2.EncryptionAtRestUsageConfiguration {
 			return s.Configuration
 		},
-		KeyAllows: func(u couchbasev2.CouchbaseEncryptionKeyUsage) bool { return u.Configuration },
+		KeyAllows:      func(u couchbasev2.CouchbaseEncryptionKeyUsage) bool { return u.Configuration },
+		MinimumVersion: constants.MinimumVersionForEncryptionAtRest,
 	},
 	{
 		Name:       constants.EncryptionAtRestUsageAudit,
@@ -58,7 +62,8 @@ var SettingsTypes = []SettingsType{
 		Spec: func(s *couchbasev2.EncryptionAtRestSpec) *couchbasev2.EncryptionAtRestUsageConfiguration {
 			return s.Audit
 		},
-		KeyAllows: func(u couchbasev2.CouchbaseEncryptionKeyUsage) bool { return u.Audit },
+		KeyAllows:      func(u couchbasev2.CouchbaseEncryptionKeyUsage) bool { return u.Audit },
+		MinimumVersion: constants.MinimumVersionForEncryptionAtRest,
 	},
 	{
 		Name:       constants.EncryptionAtRestUsageLog,
@@ -67,7 +72,18 @@ var SettingsTypes = []SettingsType{
 		Spec: func(s *couchbasev2.EncryptionAtRestSpec) *couchbasev2.EncryptionAtRestUsageConfiguration {
 			return s.Log
 		},
-		KeyAllows: func(u couchbasev2.CouchbaseEncryptionKeyUsage) bool { return u.Log },
+		KeyAllows:      func(u couchbasev2.CouchbaseEncryptionKeyUsage) bool { return u.Log },
+		MinimumVersion: constants.MinimumVersionForEncryptionAtRest,
+	},
+	{
+		Name:       constants.EncryptionAtRestUsageOther,
+		ServerName: "other",
+		KeyUsage:   couchbaseutil.EncryptionKeyUsageOtherEncryption,
+		Spec: func(s *couchbasev2.EncryptionAtRestSpec) *couchbasev2.EncryptionAtRestUsageConfiguration {
+			return s.Other
+		},
+		KeyAllows:      func(u couchbasev2.CouchbaseEncryptionKeyUsage) bool { return u.Other },
+		MinimumVersion: constants.MinimumVersionForOtherEncryptionAtRest,
 	},
 }
 

@@ -140,6 +140,11 @@ func (c *Cluster) reconcileEncryptionAtRest() error {
 	}
 
 	for _, settingsType := range earutil.SettingsTypes {
+		// Older servers have no endpoint for this type; validation rejects setting it.
+		if !c.SupportsVersionFeatures(settingsType.MinimumVersion) {
+			continue
+		}
+
 		if err := c.reconcileEncryptionAtRestSettings(*encryptionKeys, settingsType); err != nil {
 			return err
 		}
@@ -1116,7 +1121,8 @@ func (c *Cluster) getUsageList(key *couchbasev2.CouchbaseEncryptionKey) []string
 	}
 
 	for _, settingsType := range earutil.SettingsTypes {
-		if settingsType.KeyAllows(usage) {
+		// Older servers reject a usage they don't know, failing the whole key.
+		if settingsType.KeyAllows(usage) && c.SupportsVersionFeatures(settingsType.MinimumVersion) {
 			usageList = append(usageList, settingsType.KeyUsage)
 		}
 	}

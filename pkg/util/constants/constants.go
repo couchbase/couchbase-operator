@@ -305,6 +305,10 @@ const (
 	// MinimumVersionForEncryptionAtRest is the first Couchbase Server version with encryption at rest,
 	// and so the minimum for every encryption key type and settings type that existed when it shipped.
 	MinimumVersionForEncryptionAtRest = "8.0.0"
+
+	// MinimumVersionForOtherEncryptionAtRest is the first Couchbase Server version that
+	// encrypts service data not tied to a bucket.
+	MinimumVersionForOtherEncryptionAtRest = "8.5.0"
 )
 
 const (
@@ -506,6 +510,9 @@ const (
 
 	// EncryptionAtRestUsageLog is the usage type for log encryption.
 	EncryptionAtRestUsageLog = "log"
+
+	// EncryptionAtRestUsageOther is the usage type for service data not tied to a bucket.
+	EncryptionAtRestUsageOther = "other"
 )
 
 const (

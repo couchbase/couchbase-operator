@@ -23,8 +23,9 @@ func TestSettingsTypes(t *testing.T) {
 	configuration := &couchbasev2.EncryptionAtRestUsageConfiguration{KeyName: "configuration"}
 	audit := &couchbasev2.EncryptionAtRestUsageConfiguration{KeyName: "audit"}
 	log := &couchbasev2.EncryptionAtRestUsageConfiguration{KeyName: "log"}
+	other := &couchbasev2.EncryptionAtRestUsageConfiguration{KeyName: "other"}
 
-	spec := &couchbasev2.EncryptionAtRestSpec{Configuration: configuration, Audit: audit, Log: log}
+	spec := &couchbasev2.EncryptionAtRestSpec{Configuration: configuration, Audit: audit, Log: log, Other: other}
 
 	cases := []struct {
 		name       string
@@ -32,12 +33,14 @@ func TestSettingsTypes(t *testing.T) {
 		keyUsage   string
 		settings   *couchbasev2.EncryptionAtRestUsageConfiguration
 		usage      couchbasev2.CouchbaseEncryptionKeyUsage
+		minVersion string
 	}{
 		{
 			name:       constants.EncryptionAtRestUsageConfiguration,
 			serverName: "config",
 			keyUsage:   couchbaseutil.EncryptionKeyUsageConfigEncryption,
 			settings:   configuration,
+			minVersion: constants.MinimumVersionForEncryptionAtRest,
 			usage:      couchbasev2.CouchbaseEncryptionKeyUsage{Configuration: true},
 		},
 		{
@@ -45,6 +48,7 @@ func TestSettingsTypes(t *testing.T) {
 			serverName: "audit",
 			keyUsage:   couchbaseutil.EncryptionKeyUsageAuditEncryption,
 			settings:   audit,
+			minVersion: constants.MinimumVersionForEncryptionAtRest,
 			usage:      couchbasev2.CouchbaseEncryptionKeyUsage{Audit: true},
 		},
 		{
@@ -52,7 +56,16 @@ func TestSettingsTypes(t *testing.T) {
 			serverName: "log",
 			keyUsage:   couchbaseutil.EncryptionKeyUsageLogsEncryption,
 			settings:   log,
+			minVersion: constants.MinimumVersionForEncryptionAtRest,
 			usage:      couchbasev2.CouchbaseEncryptionKeyUsage{Log: true},
+		},
+		{
+			name:       constants.EncryptionAtRestUsageOther,
+			serverName: "other",
+			keyUsage:   couchbaseutil.EncryptionKeyUsageOtherEncryption,
+			settings:   other,
+			minVersion: constants.MinimumVersionForOtherEncryptionAtRest,
+			usage:      couchbasev2.CouchbaseEncryptionKeyUsage{Other: true},
 		},
 	}
 
@@ -65,6 +78,7 @@ func TestSettingsTypes(t *testing.T) {
 			assert.Equal(t, tc.name, settingsType.Name)
 			assert.Equal(t, tc.serverName, settingsType.ServerName)
 			assert.Equal(t, tc.keyUsage, settingsType.KeyUsage)
+			assert.Equal(t, tc.minVersion, settingsType.MinimumVersion)
 			assert.Same(t, tc.settings, settingsType.SettingsFor(spec))
 			assert.Nil(t, settingsType.SettingsFor(nil))
 			assert.True(t, settingsType.KeyAllows(tc.usage))
