@@ -194,6 +194,7 @@ func (r *CouchbaseClusterReconciler) Reconcile(_ context.Context, request reconc
 		}
 
 		errs := validationrunner.CheckConstraints(c)
+		errs = append(errs, setFailedScopesAndCollections(c)...)
 
 		for _, err := range errs {
 			log.Error(err, "Validation failed", "cluster", request.NamespacedName)
@@ -267,6 +268,12 @@ func (r *CouchbaseClusterReconciler) Reconcile(_ context.Context, request reconc
 
 	c.SetFailedValidation("replication", failedReplications)
 
+	for _, err := range setFailedScopesAndCollections(c) {
+		log.Error(err, "Validation failed.", "cluster", c.GetCouchbaseCluster().NamespacedName())
+
+		validationErrors = append(validationErrors, err.Error())
+	}
+
 	// Existing cluster updated
 	// TODO: We should just reload the cluster and aggregate other resources in
 	// the cluster controller and check for updates there.
@@ -300,6 +307,17 @@ func (r *CouchbaseClusterReconciler) Reconcile(_ context.Context, request reconc
 	}
 
 	return requeueResult, nil
+}
+
+// setFailedScopesAndCollections holds back scopes, collections and their groups that fail validation this cycle.
+func setFailedScopesAndCollections(c *cluster.Cluster) []error {
+	errs, failed := validationrunner.ValidateScopesAndCollections(c)
+
+	for kind, names := range failed {
+		c.SetFailedValidation(kind, names)
+	}
+
+	return errs
 }
 
 func (r *CouchbaseClusterReconciler) reconcileFailedValidationCluster(couchbase *couchbasev2.CouchbaseCluster, validationErr error) (reconcile.Result, error) {

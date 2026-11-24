@@ -192,6 +192,11 @@ func (c *Cluster) IsFailedValidation(kind, name string) bool {
 	return c.failedValidation[kind][name]
 }
 
+// shouldReconcile reports whether a resource is neither annotated unreconcilable nor failed runtime validation.
+func (c *Cluster) shouldReconcile(kind string, obj metav1.Object) bool {
+	return couchbaseutil.ShouldReconcile(obj.GetAnnotations()) && !c.IsFailedValidation(kind, obj.GetName())
+}
+
 // namespacedName returns a unique identifier for a cluster within Kubernetes.
 // controller-runtime is actually just using the raw NamespacedName in its logs
 // these days, maintaining the structured JSON, so perhaps we should do the same

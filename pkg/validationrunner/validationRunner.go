@@ -360,108 +360,57 @@ func CheckConstraints(cluster *cluster.Cluster) []error {
 	errs = append(errs, validateCouchbaseGroupsConstraints(k8s)...)
 	errs = append(errs, validateCouchbaseBackupsConstraints(k8s)...)
 	errs = append(errs, validateBackupRestores(k8s)...)
-	errs = append(errs, validateCollections(k8s)...)
-	errs = append(errs, validateCollectionGroups(k8s)...)
-	errs = append(errs, validateScopes(k8s)...)
-	errs = append(errs, validateScopeGroups(k8s)...)
 
 	return errs
 }
 
-func validateScopeGroups(client *client.Client) []error {
+// ValidateScopesAndCollections checks scopes, collections and their groups, returning the
+// names that failed per kind.  Held in memory rather than annotated: admission rejects
+// the annotation update for the same reason the resource failed.
+func ValidateScopesAndCollections(currentCluster *cluster.Cluster) ([]error, map[string]map[string]bool) {
 	var errs []error
 
-	for _, scopeGroup := range client.CouchbaseScopeGroups.List() {
-		if shouldSkipValidation(scopeGroup.Annotations) {
-			continue
+	failed := map[string]map[string]bool{
+		couchbasev2.ScopeCRDResourceKind:           {},
+		couchbasev2.ScopeGroupCRDResourceKind:      {},
+		couchbasev2.CollectionCRDResourceKind:      {},
+		couchbasev2.CollectionGroupCRDResourceKind: {},
+	}
+
+	if currentCluster.GetCouchbaseCluster().Spec.Paused {
+		return nil, failed
+	}
+
+	check := func(kind string, obj metav1.Object, validate func() error) {
+		if shouldSkipValidation(obj.GetAnnotations()) {
+			return
 		}
 
-		couchbaseutil.AddAnnotation(&scopeGroup.ObjectMeta, constants.AnnotationDisableAdmissionController, "false")
-
-		if err := checkCouchbaseScopeGroupResourceConstraints(scopeGroup); isValidationError(err) {
-			couchbaseutil.AddAnnotation(&scopeGroup.ObjectMeta, constants.AnnotationUnreconcilable, "true")
-
-			if _, updateErr := client.CouchbaseClient.CouchbaseV2().CouchbaseScopeGroups(scopeGroup.Namespace).Update(ctx.Background(), scopeGroup, metav1.UpdateOptions{}); updateErr != nil {
-				errs = append(errs, updateErr)
-			}
-
+		if err := validate(); isValidationError(err) {
+			failed[kind][obj.GetName()] = true
 			errs = append(errs, err)
 		}
 	}
 
-	return errs
-}
+	k8s := currentCluster.GetK8sClient()
 
-func validateScopes(client *client.Client) []error {
-	var errs []error
-
-	for _, scope := range client.CouchbaseScopes.List() {
-		if shouldSkipValidation(scope.Annotations) {
-			continue
-		}
-
-		couchbaseutil.AddAnnotation(&scope.ObjectMeta, constants.AnnotationDisableAdmissionController, "false")
-
-		if err := checkCouchbaseScopeResourceConstraints(scope); isValidationError(err) {
-			couchbaseutil.AddAnnotation(&scope.ObjectMeta, constants.AnnotationUnreconcilable, "true")
-
-			if _, updateErr := client.CouchbaseClient.CouchbaseV2().CouchbaseScopes(scope.Namespace).Update(ctx.Background(), scope, metav1.UpdateOptions{}); updateErr != nil {
-				errs = append(errs, updateErr)
-			}
-
-			errs = append(errs, err)
-		}
+	for _, scope := range k8s.CouchbaseScopes.List() {
+		check(couchbasev2.ScopeCRDResourceKind, scope, func() error { return checkCouchbaseScopeResourceConstraints(scope) })
 	}
 
-	return errs
-}
-
-func validateCollectionGroups(client *client.Client) []error {
-	var errs []error
-
-	for _, collectionGroup := range client.CouchbaseCollectionGroups.List() {
-		if shouldSkipValidation(collectionGroup.Annotations) {
-			continue
-		}
-
-		couchbaseutil.AddAnnotation(&collectionGroup.ObjectMeta, constants.AnnotationDisableAdmissionController, "false")
-
-		if err := checkCouchbaseCollectionGroupResourceConstraints(collectionGroup); isValidationError(err) {
-			couchbaseutil.AddAnnotation(&collectionGroup.ObjectMeta, constants.AnnotationUnreconcilable, "true")
-
-			if _, updateErr := client.CouchbaseClient.CouchbaseV2().CouchbaseCollectionGroups(collectionGroup.Namespace).Update(ctx.Background(), collectionGroup, metav1.UpdateOptions{}); updateErr != nil {
-				errs = append(errs, updateErr)
-			}
-
-			errs = append(errs, err)
-		}
+	for _, scopeGroup := range k8s.CouchbaseScopeGroups.List() {
+		check(couchbasev2.ScopeGroupCRDResourceKind, scopeGroup, func() error { return checkCouchbaseScopeGroupResourceConstraints(scopeGroup) })
 	}
 
-	return errs
-}
-
-func validateCollections(client *client.Client) []error {
-	var errs []error
-
-	for _, collection := range client.CouchbaseCollections.List() {
-		if shouldSkipValidation(collection.Annotations) {
-			continue
-		}
-
-		couchbaseutil.AddAnnotation(&collection.ObjectMeta, constants.AnnotationDisableAdmissionController, "false")
-
-		if err := checkCouchbaseCollectionResourceConstraints(collection); isValidationError(err) {
-			couchbaseutil.AddAnnotation(&collection.ObjectMeta, constants.AnnotationUnreconcilable, "true")
-
-			if _, updateErr := client.CouchbaseClient.CouchbaseV2().CouchbaseCollections(collection.Namespace).Update(ctx.Background(), collection, metav1.UpdateOptions{}); updateErr != nil {
-				errs = append(errs, updateErr)
-			}
-
-			errs = append(errs, err)
-		}
+	for _, collection := range k8s.CouchbaseCollections.List() {
+		check(couchbasev2.CollectionCRDResourceKind, collection, func() error { return checkCouchbaseCollectionResourceConstraints(collection) })
 	}
 
-	return errs
+	for _, collectionGroup := range k8s.CouchbaseCollectionGroups.List() {
+		check(couchbasev2.CollectionGroupCRDResourceKind, collectionGroup, func() error { return checkCouchbaseCollectionGroupResourceConstraints(collectionGroup) })
+	}
+
+	return errs, failed
 }
 
 func validateBackupRestores(client *client.Client) []error {

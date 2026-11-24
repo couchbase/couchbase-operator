@@ -2260,7 +2260,7 @@ func CheckConstraintsBucket(v *types.Validator, bucket *couchbasev2.CouchbaseBuc
 		errs = append(errs, err)
 	}
 
-	if err := checkBucketScopesUnique(v, bucket.Namespace, couchbasev2.BucketCRDResourceKind, bucket.Name, bucket.Spec.Scopes); err != nil {
+	if err := checkBucketScopesUnique(v, bucket.Namespace, couchbasev2.BucketCRDResourceKind, bucket.Name, bucket.Spec.Scopes, nameFirstDefinition{}); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -2592,7 +2592,7 @@ func CheckConstraintsEphemeralBucket(v *types.Validator, bucket *couchbasev2.Cou
 		errs = append(errs, err)
 	}
 
-	if err := checkBucketScopesUnique(v, bucket.Namespace, couchbasev2.EphemeralBucketCRDResourceKind, bucket.Name, bucket.Spec.Scopes); err != nil {
+	if err := checkBucketScopesUnique(v, bucket.Namespace, couchbasev2.EphemeralBucketCRDResourceKind, bucket.Name, bucket.Spec.Scopes, nameFirstDefinition{}); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -4251,13 +4251,15 @@ func CheckConstraintsCollection(v *types.Validator, collection *couchbasev2.Couc
 		return nil
 	}
 
+	v = withIncoming(v, &incomingAbstraction{collection: collection})
+
 	if collection.Spec.MaxTTL != nil {
 		if err := checkMaxTTL("spec.maxTTL", collection.Spec.MaxTTL, true); err != nil {
 			errs = append(errs, err)
 		}
 	}
 
-	if err := checkAllScopeCollectionsUnique(v, collection.Namespace); err != nil {
+	if err := checkAllScopeCollectionsUnique(v, collection.Namespace, nameFirstDefinition{kind: couchbasev2.CollectionCRDResourceKind, name: collection.Name}); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -4275,13 +4277,15 @@ func CheckConstraintsCollectionGroup(v *types.Validator, collectionGroup *couchb
 		return nil
 	}
 
+	v = withIncoming(v, &incomingAbstraction{collectionGroup: collectionGroup})
+
 	if collectionGroup.Spec.MaxTTL != nil {
 		if err := checkMaxTTL("spec.maxTTL", collectionGroup.Spec.MaxTTL, true); err != nil {
 			errs = append(errs, err)
 		}
 	}
 
-	if err := checkAllScopeCollectionsUnique(v, collectionGroup.Namespace); err != nil {
+	if err := checkAllScopeCollectionsUnique(v, collectionGroup.Namespace, nameFirstDefinition{kind: couchbasev2.CollectionGroupCRDResourceKind, name: collectionGroup.Name}); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -4299,6 +4303,8 @@ func CheckConstraintsScope(v *types.Validator, scope *couchbasev2.CouchbaseScope
 		return nil
 	}
 
+	v = withIncoming(v, &incomingAbstraction{scope: scope})
+
 	// Initialize the collection and collection group caches to avoid hitting apiserver rate limits.
 	if err := v.Abstraction.InitCollectionCache(scope.Namespace); err != nil {
 		return err
@@ -4308,11 +4314,11 @@ func CheckConstraintsScope(v *types.Validator, scope *couchbasev2.CouchbaseScope
 		return err
 	}
 
-	if err := checkScopeCollectionsUnique(v, scope.Namespace, couchbasev2.ScopeCRDResourceKind, scope.Name, scope.Spec.Collections); err != nil {
+	if err := checkScopeCollectionsUnique(v, scope.Namespace, couchbasev2.ScopeCRDResourceKind, scope.Name, scope.Spec.Collections, nameFirstDefinition{}); err != nil {
 		errs = append(errs, err)
 	}
 
-	if err := checkAllBucketScopesUnique(v, scope.Namespace); err != nil {
+	if err := checkAllBucketScopesUnique(v, scope.Namespace, nameFirstDefinition{kind: couchbasev2.ScopeCRDResourceKind, name: scope.Name}); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -4330,6 +4336,8 @@ func CheckConstraintsScopeGroup(v *types.Validator, scopeGroup *couchbasev2.Couc
 		return nil
 	}
 
+	v = withIncoming(v, &incomingAbstraction{scopeGroup: scopeGroup})
+
 	// Initialize the collection and collection group caches to avoid hitting apiserver rate limits.
 	if err := v.Abstraction.InitCollectionCache(scopeGroup.Namespace); err != nil {
 		return err
@@ -4339,11 +4347,11 @@ func CheckConstraintsScopeGroup(v *types.Validator, scopeGroup *couchbasev2.Couc
 		return err
 	}
 
-	if err := checkScopeCollectionsUnique(v, scopeGroup.Namespace, couchbasev2.ScopeGroupCRDResourceKind, scopeGroup.Name, scopeGroup.Spec.Collections); err != nil {
+	if err := checkScopeCollectionsUnique(v, scopeGroup.Namespace, couchbasev2.ScopeGroupCRDResourceKind, scopeGroup.Name, scopeGroup.Spec.Collections, nameFirstDefinition{}); err != nil {
 		errs = append(errs, err)
 	}
 
-	if err := checkAllBucketScopesUnique(v, scopeGroup.Namespace); err != nil {
+	if err := checkAllBucketScopesUnique(v, scopeGroup.Namespace, nameFirstDefinition{kind: couchbasev2.ScopeGroupCRDResourceKind, name: scopeGroup.Name}); err != nil {
 		errs = append(errs, err)
 	}
 
@@ -4613,7 +4621,7 @@ func validateKMIPKey(v *types.Validator, key *couchbasev2.CouchbaseEncryptionKey
 // checkAllScopeCollectionsUnique is a somewhat heavyweight beast.  When we create a collection
 // we check every scope in the namespace in case a scope references the collection, before validating
 // each of those scopes individually.
-func checkAllScopeCollectionsUnique(v *types.Validator, namespace string) error {
+func checkAllScopeCollectionsUnique(v *types.Validator, namespace string, self nameFirstDefinition) error {
 	// Initialize the collection and collection group caches to avoid hitting apiserver rate limits.
 	if err := v.Abstraction.InitCollectionCache(namespace); err != nil {
 		return err
@@ -4629,7 +4637,7 @@ func checkAllScopeCollectionsUnique(v *types.Validator, namespace string) error 
 	}
 
 	for _, scope := range scopes.Items {
-		if err := checkScopeCollectionsUnique(v, namespace, couchbasev2.ScopeCRDResourceKind, scope.Name, scope.Spec.Collections); err != nil {
+		if err := checkScopeCollectionsUnique(v, namespace, couchbasev2.ScopeCRDResourceKind, scope.Name, scope.Spec.Collections, self); err != nil {
 			return err
 		}
 	}
@@ -4640,7 +4648,7 @@ func checkAllScopeCollectionsUnique(v *types.Validator, namespace string) error 
 	}
 
 	for _, scopeGroup := range scopeGroups.Items {
-		if err := checkScopeCollectionsUnique(v, namespace, couchbasev2.ScopeGroupCRDResourceKind, scopeGroup.Name, scopeGroup.Spec.Collections); err != nil {
+		if err := checkScopeCollectionsUnique(v, namespace, couchbasev2.ScopeGroupCRDResourceKind, scopeGroup.Name, scopeGroup.Spec.Collections, self); err != nil {
 			return err
 		}
 	}
@@ -4674,25 +4682,30 @@ func (m nameFirstDefinitionMap) claim(name string, def nameFirstDefinition) (nam
 	return def, false
 }
 
+// involvedIn reports whether d is one side of a clash; an unset d is part of every clash.
+func (d nameFirstDefinition) involvedIn(first, second nameFirstDefinition) bool {
+	return d == nameFirstDefinition{} || d == first || d == second
+}
+
 // checkScopeCollectionsUnique accepts a collection selector from either a scope or scope group
 // and runs through every referenced collection and checks for duplicate names.
-func checkScopeCollectionsUnique(v *types.Validator, namespace, kind, resourceName string, selector *couchbasev2.CollectionSelector) error {
+func checkScopeCollectionsUnique(v *types.Validator, namespace, kind, resourceName string, selector *couchbasev2.CollectionSelector, self nameFirstDefinition) error {
 	if selector == nil {
 		return nil
 	}
 
 	names := nameFirstDefinitionMap{}
 
-	if err := checkScopeCollectionsUniqueExplicit(v, namespace, kind, resourceName, selector.Resources, names); err != nil {
+	if err := checkScopeCollectionsUniqueExplicit(v, namespace, kind, resourceName, selector.Resources, names, self); err != nil {
 		return err
 	}
 
-	return checkScopeCollectionsUniqueImplicit(v, namespace, kind, resourceName, selector.Selector, names)
+	return checkScopeCollectionsUniqueImplicit(v, namespace, kind, resourceName, selector.Selector, names, self)
 }
 
 // checkScopeCollectionsUniqueExplicit checks collections included in a scope by reference have
 // unique names.
-func checkScopeCollectionsUniqueExplicit(v *types.Validator, namespace, kind, resourceName string, resources []couchbasev2.CollectionLocalObjectReference, names nameFirstDefinitionMap) error {
+func checkScopeCollectionsUniqueExplicit(v *types.Validator, namespace, kind, resourceName string, resources []couchbasev2.CollectionLocalObjectReference, names nameFirstDefinitionMap, self nameFirstDefinition) error {
 	for _, resource := range resources {
 		switch resource.Kind {
 		case couchbasev2.CollectionCRDResourceKind:
@@ -4706,7 +4719,7 @@ func checkScopeCollectionsUniqueExplicit(v *types.Validator, namespace, kind, re
 			}
 
 			def := nameFirstDefinition{kind: couchbasev2.CollectionCRDResourceKind, name: collection.Name}
-			if first, clash := names.claim(collection.CouchbaseName(), def); clash {
+			if first, clash := names.claim(collection.CouchbaseName(), def); clash && self.involvedIn(first, def) {
 				return fmt.Errorf("couchbase collection name `%v` in %s/%s redefined by %s/%s, first seen in %s/%s", collection.CouchbaseName(), kind, resourceName, couchbasev2.CollectionCRDResourceKind, collection.Name, first.kind, first.name)
 			}
 		case couchbasev2.CollectionGroupCRDResourceKind:
@@ -4722,7 +4735,7 @@ func checkScopeCollectionsUniqueExplicit(v *types.Validator, namespace, kind, re
 			def := nameFirstDefinition{kind: couchbasev2.CollectionGroupCRDResourceKind, name: collectionGroup.Name}
 
 			for _, name := range collectionGroup.Spec.Names {
-				if first, clash := names.claim(string(name), def); clash {
+				if first, clash := names.claim(string(name), def); clash && self.involvedIn(first, def) {
 					return fmt.Errorf("couchbase collection name `%v` in %s/%s redefined by %s/%s, first seen in %s/%s", name, kind, resourceName, couchbasev2.CollectionGroupCRDResourceKind, collectionGroup.Name, first.kind, first.name)
 				}
 			}
@@ -4734,7 +4747,7 @@ func checkScopeCollectionsUniqueExplicit(v *types.Validator, namespace, kind, re
 
 // checkScopeCollectionsUniqueImplicit checks collections included in a scope by label selector have
 // unique names.
-func checkScopeCollectionsUniqueImplicit(v *types.Validator, namespace, kind, resourceName string, selector *metav1.LabelSelector, names nameFirstDefinitionMap) error {
+func checkScopeCollectionsUniqueImplicit(v *types.Validator, namespace, kind, resourceName string, selector *metav1.LabelSelector, names nameFirstDefinitionMap, self nameFirstDefinition) error {
 	if selector == nil {
 		return nil
 	}
@@ -4746,7 +4759,7 @@ func checkScopeCollectionsUniqueImplicit(v *types.Validator, namespace, kind, re
 
 	for _, collection := range collections.Items {
 		def := nameFirstDefinition{kind: couchbasev2.CollectionCRDResourceKind, name: collection.Name}
-		if first, clash := names.claim(collection.CouchbaseName(), def); clash {
+		if first, clash := names.claim(collection.CouchbaseName(), def); clash && self.involvedIn(first, def) {
 			return fmt.Errorf("couchbase collection name `%v` in %s/%s redefined by %s/%s, first seen in %s/%s", collection.CouchbaseName(), kind, resourceName, couchbasev2.CollectionCRDResourceKind, collection.Name, first.kind, first.name)
 		}
 	}
@@ -4760,7 +4773,7 @@ func checkScopeCollectionsUniqueImplicit(v *types.Validator, namespace, kind, re
 		def := nameFirstDefinition{kind: couchbasev2.CollectionGroupCRDResourceKind, name: collectionGroup.Name}
 
 		for _, name := range collectionGroup.Spec.Names {
-			if first, clash := names.claim(string(name), def); clash {
+			if first, clash := names.claim(string(name), def); clash && self.involvedIn(first, def) {
 				return fmt.Errorf("couchbase collection name `%v` in %s/%s redefined by %s/%s, first seen in %s/%s", name, kind, resourceName, couchbasev2.CollectionGroupCRDResourceKind, collectionGroup.Name, first.kind, first.name)
 			}
 		}
@@ -4772,14 +4785,14 @@ func checkScopeCollectionsUniqueImplicit(v *types.Validator, namespace, kind, re
 // checkAllBucketScopesUnique is a somewhat heavyweight beast.  When we create a scope
 // we check every bucket in the namespace in case a bucket references the scope, before validating
 // each of those buckets individually.
-func checkAllBucketScopesUnique(v *types.Validator, namespace string) error {
+func checkAllBucketScopesUnique(v *types.Validator, namespace string, self nameFirstDefinition) error {
 	buckets, err := v.Abstraction.GetCouchbaseBuckets(namespace, nil)
 	if err != nil {
 		return err
 	}
 
 	for _, bucket := range buckets.Items {
-		if err := checkBucketScopesUnique(v, namespace, couchbasev2.BucketCRDResourceKind, bucket.Name, bucket.Spec.Scopes); err != nil {
+		if err := checkBucketScopesUnique(v, namespace, couchbasev2.BucketCRDResourceKind, bucket.Name, bucket.Spec.Scopes, self); err != nil {
 			return err
 		}
 	}
@@ -4790,7 +4803,7 @@ func checkAllBucketScopesUnique(v *types.Validator, namespace string) error {
 	}
 
 	for _, ephemeralBucket := range ephemeralBuckets.Items {
-		if err := checkBucketScopesUnique(v, namespace, couchbasev2.EphemeralBucketCRDResourceKind, ephemeralBucket.Name, ephemeralBucket.Spec.Scopes); err != nil {
+		if err := checkBucketScopesUnique(v, namespace, couchbasev2.EphemeralBucketCRDResourceKind, ephemeralBucket.Name, ephemeralBucket.Spec.Scopes, self); err != nil {
 			return err
 		}
 	}
@@ -4800,23 +4813,23 @@ func checkAllBucketScopesUnique(v *types.Validator, namespace string) error {
 
 // checkBucketScopesUnique accepts a scope selector from either a bucket or ephemeral bucket
 // and runs through every referenced scope and checks for duplicate names.
-func checkBucketScopesUnique(v *types.Validator, namespace, kind, resourceName string, selector *couchbasev2.ScopeSelector) error {
+func checkBucketScopesUnique(v *types.Validator, namespace, kind, resourceName string, selector *couchbasev2.ScopeSelector, self nameFirstDefinition) error {
 	if selector == nil {
 		return nil
 	}
 
 	names := nameFirstDefinitionMap{}
 
-	if err := checkBucketScopesUniqueExplicit(v, namespace, kind, resourceName, selector, names); err != nil {
+	if err := checkBucketScopesUniqueExplicit(v, namespace, kind, resourceName, selector, names, self); err != nil {
 		return err
 	}
 
-	return checkBucketScopesUniqueImplicit(v, namespace, kind, resourceName, selector, names)
+	return checkBucketScopesUniqueImplicit(v, namespace, kind, resourceName, selector, names, self)
 }
 
 // checkBucketScopesUniqueExplicit checks scopes included in a bucket by reference have
 // unique names.
-func checkBucketScopesUniqueExplicit(v *types.Validator, namespace, kind, resourceName string, selector *couchbasev2.ScopeSelector, names nameFirstDefinitionMap) error {
+func checkBucketScopesUniqueExplicit(v *types.Validator, namespace, kind, resourceName string, selector *couchbasev2.ScopeSelector, names nameFirstDefinitionMap, self nameFirstDefinition) error {
 	for _, resource := range selector.Resources {
 		switch resource.Kind {
 		case couchbasev2.ScopeCRDResourceKind:
@@ -4830,7 +4843,7 @@ func checkBucketScopesUniqueExplicit(v *types.Validator, namespace, kind, resour
 			}
 
 			def := nameFirstDefinition{kind: couchbasev2.ScopeCRDResourceKind, name: scope.Name}
-			if first, clash := names.claim(scope.CouchbaseName(), def); clash {
+			if first, clash := names.claim(scope.CouchbaseName(), def); clash && self.involvedIn(first, def) {
 				return fmt.Errorf("couchbase scope name `%v` in %s/%s redefined by %s/%s, first seen in %s/%s", scope.CouchbaseName(), kind, resourceName, couchbasev2.ScopeCRDResourceKind, scope.Name, first.kind, first.name)
 			}
 		case couchbasev2.ScopeGroupCRDResourceKind:
@@ -4846,7 +4859,7 @@ func checkBucketScopesUniqueExplicit(v *types.Validator, namespace, kind, resour
 			def := nameFirstDefinition{kind: couchbasev2.ScopeGroupCRDResourceKind, name: scopeGroup.Name}
 
 			for _, name := range scopeGroup.Spec.Names {
-				if first, clash := names.claim(string(name), def); clash {
+				if first, clash := names.claim(string(name), def); clash && self.involvedIn(first, def) {
 					return fmt.Errorf("couchbase scope name `%v` in %s/%s redefined by %s/%s, first seen in %s/%s", name, kind, resourceName, couchbasev2.ScopeGroupCRDResourceKind, scopeGroup.Name, first.kind, first.name)
 				}
 			}
@@ -4858,7 +4871,7 @@ func checkBucketScopesUniqueExplicit(v *types.Validator, namespace, kind, resour
 
 // checkBucketScopesUniqueImplicit checks scopes included in a bucket by label selector have
 // unique names.
-func checkBucketScopesUniqueImplicit(v *types.Validator, namespace, kind, resourceName string, selector *couchbasev2.ScopeSelector, names nameFirstDefinitionMap) error {
+func checkBucketScopesUniqueImplicit(v *types.Validator, namespace, kind, resourceName string, selector *couchbasev2.ScopeSelector, names nameFirstDefinitionMap, self nameFirstDefinition) error {
 	if selector.Selector == nil {
 		return nil
 	}
@@ -4870,7 +4883,7 @@ func checkBucketScopesUniqueImplicit(v *types.Validator, namespace, kind, resour
 
 	for _, scope := range scopes.Items {
 		def := nameFirstDefinition{kind: couchbasev2.ScopeCRDResourceKind, name: scope.Name}
-		if first, clash := names.claim(scope.CouchbaseName(), def); clash {
+		if first, clash := names.claim(scope.CouchbaseName(), def); clash && self.involvedIn(first, def) {
 			return fmt.Errorf("couchbase scope name `%v` in %s/%s redefined by %s/%s, first seen in %s/%s", scope.CouchbaseName(), kind, resourceName, couchbasev2.ScopeCRDResourceKind, scope.Name, first.kind, first.name)
 		}
 	}
@@ -4884,7 +4897,7 @@ func checkBucketScopesUniqueImplicit(v *types.Validator, namespace, kind, resour
 		def := nameFirstDefinition{kind: couchbasev2.ScopeGroupCRDResourceKind, name: scopeGroup.Name}
 
 		for _, name := range scopeGroup.Spec.Names {
-			if first, clash := names.claim(string(name), def); clash {
+			if first, clash := names.claim(string(name), def); clash && self.involvedIn(first, def) {
 				return fmt.Errorf("couchbase scope name `%v` in %s/%s redefined by %s/%s, first seen in %s/%s", name, kind, resourceName, couchbasev2.ScopeGroupCRDResourceKind, scopeGroup.Name, first.kind, first.name)
 			}
 		}
