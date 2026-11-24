@@ -568,6 +568,21 @@ The following is an example resource, depicting the overall structure and any de
     <<couchbaseclusters-status-conditions-type,type>>: ""
   <<couchbaseclusters-status-controlpaused,controlPaused>>: false
   <<couchbaseclusters-status-currentversion,currentVersion>>: ""
+  <<couchbaseclusters-status-encryptionatrest,encryptionAtRest>>:
+    <<couchbaseclusters-status-encryptionatrest-buckets,buckets>>:
+    - <<couchbaseclusters-status-encryptionatrest-buckets-datakeys,dataKeys>>: 0
+      <<couchbaseclusters-status-encryptionatrest-buckets-datastatus,dataStatus>>: ""
+      <<couchbaseclusters-status-encryptionatrest-buckets-issues,issues>>:
+      - ""
+      <<couchbaseclusters-status-encryptionatrest-buckets-name,name>>: ""
+      <<couchbaseclusters-status-encryptionatrest-buckets-oldestdatakeycreated,oldestDataKeyCreated>>: ""
+    <<couchbaseclusters-status-encryptionatrest-systemdata,systemData>>:
+    - <<couchbaseclusters-status-encryptionatrest-systemdata-datakeys,dataKeys>>: 0
+      <<couchbaseclusters-status-encryptionatrest-systemdata-datastatus,dataStatus>>: ""
+      <<couchbaseclusters-status-encryptionatrest-systemdata-issues,issues>>:
+      - ""
+      <<couchbaseclusters-status-encryptionatrest-systemdata-name,name>>: ""
+      <<couchbaseclusters-status-encryptionatrest-systemdata-oldestdatakeycreated,oldestDataKeyCreated>>: ""
   <<couchbaseclusters-status-groups,groups>>:
   - ""
   <<couchbaseclusters-status-hibernatedwithmemcachedbuckets,hibernatedWithMemcachedBuckets>>: false
@@ -8023,7 +8038,7 @@ Can be one of True, False, Unknown.
 
 *Type*: `string`
 
-*Enumerations*: `Available, Balanced, Scaling, ScalingUp, ScalingDown, Upgrading, Hibernating, Error, AutoscaleReady, Synchronized, WaitingBetweenMigrations, Migrating, Rebalancing, ExpandingVolume, BucketMigrating, BucketEvictionMigrating, Unreconcilable, WaitingBetweenUpgrades, MixedMode, ManualInterventionRequired, ServicesMismatch`
+*Enumerations*: `Available, Balanced, Scaling, ScalingUp, ScalingDown, Upgrading, Hibernating, Error, AutoscaleReady, Synchronized, WaitingBetweenMigrations, Migrating, Rebalancing, ExpandingVolume, BucketMigrating, BucketEvictionMigrating, Unreconcilable, WaitingBetweenUpgrades, MixedMode, ManualInterventionRequired, ServicesMismatch, EncryptionKeyTestFailed`
 
 ==== Description
 
@@ -8052,6 +8067,153 @@ CurrentVersion is the current Couchbase version.
 This reflects the
 version of the whole cluster, therefore during upgrade, it is only
 updated when the upgrade has completed.
+
+=== couchbaseclusters.status.encryptionAtRest
+
+==== Constraints
+
+*Type*: `object`
+
+==== Description
+
+EncryptionAtRest reports how much data Couchbase Server has encrypted at rest.
+It is only populated while spec.security.encryptionAtRest.managed is true.
+This field is available in Couchbase Server 8.0.0 and later.
+
+=== couchbaseclusters.status.encryptionAtRest.buckets
+
+==== Constraints
+
+*Type*: `[]object`
+
+==== Description
+
+Buckets reports each bucket's data, named as in Couchbase Server.
+
+=== couchbaseclusters.status.encryptionAtRest.buckets.dataKeys
+
+==== Constraints
+
+*Type*: `integer`
+
+==== Description
+
+DataKeys is the number of data encryption keys in use.
+
+=== couchbaseclusters.status.encryptionAtRest.buckets.dataStatus
+
+==== Constraints
+
+*Required*
+
+*Type*: `string`
+
+*Enumerations*: `Encrypted, PartiallyEncrypted, Unencrypted, Unknown`
+
+==== Description
+
+DataStatus is Encrypted, PartiallyEncrypted, Unencrypted, or Unknown while
+some node has not reported yet.
+
+=== couchbaseclusters.status.encryptionAtRest.buckets.issues
+
+==== Constraints
+
+*Type*: `[]string`
+
+==== Description
+
+Issues lists problems Couchbase Server reports, such as keys it failed to read.
+
+=== couchbaseclusters.status.encryptionAtRest.buckets.name
+
+==== Constraints
+
+*Required*
+
+*Type*: `string`
+
+==== Description
+
+Name is the bucket name, or the kind of system data.
+
+=== couchbaseclusters.status.encryptionAtRest.buckets.oldestDataKeyCreated
+
+==== Constraints
+
+*Type*: `string`
+
+==== Description
+
+OldestDataKeyCreated is when the oldest data encryption key in use was created.
+
+=== couchbaseclusters.status.encryptionAtRest.systemData
+
+==== Constraints
+
+*Type*: `[]object`
+
+==== Description
+
+SystemData reports each kind of data that does not belong to a bucket,
+named as in spec.security.encryptionAtRest (configuration, audit or log).
+
+=== couchbaseclusters.status.encryptionAtRest.systemData.dataKeys
+
+==== Constraints
+
+*Type*: `integer`
+
+==== Description
+
+DataKeys is the number of data encryption keys in use.
+
+=== couchbaseclusters.status.encryptionAtRest.systemData.dataStatus
+
+==== Constraints
+
+*Required*
+
+*Type*: `string`
+
+*Enumerations*: `Encrypted, PartiallyEncrypted, Unencrypted, Unknown`
+
+==== Description
+
+DataStatus is Encrypted, PartiallyEncrypted, Unencrypted, or Unknown while
+some node has not reported yet.
+
+=== couchbaseclusters.status.encryptionAtRest.systemData.issues
+
+==== Constraints
+
+*Type*: `[]string`
+
+==== Description
+
+Issues lists problems Couchbase Server reports, such as keys it failed to read.
+
+=== couchbaseclusters.status.encryptionAtRest.systemData.name
+
+==== Constraints
+
+*Required*
+
+*Type*: `string`
+
+==== Description
+
+Name is the bucket name, or the kind of system data.
+
+=== couchbaseclusters.status.encryptionAtRest.systemData.oldestDataKeyCreated
+
+==== Constraints
+
+*Type*: `string`
+
+==== Description
+
+OldestDataKeyCreated is when the oldest data encryption key in use was created.
 
 === couchbaseclusters.status.groups
 

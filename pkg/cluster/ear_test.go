@@ -22,6 +22,7 @@ import (
 	"github.com/couchbase/couchbase-operator/pkg/util/constants"
 	"github.com/couchbase/couchbase-operator/pkg/util/couchbaseutil"
 	"github.com/couchbase/couchbase-operator/pkg/util/earutil"
+	"github.com/couchbase/couchbase-operator/pkg/util/k8sutil"
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -403,6 +404,53 @@ func TestIsCredentialFilePendingError(t *testing.T) {
 	}
 }
 
+// TestIsCredentialFileMissingError checks that a key test which fails because
+// the key's own client certificate is not on the pod yet is seen as waiting
+// for the file, and that other test failures are not.
+func TestIsCredentialFileMissingError(t *testing.T) {
+	creds := earutil.TLSClientCredentials(earutil.TLSClient{ClientSecret: "client"}, "spec.kmipKey")
+	certPath := creds.FileFor(earutil.ServerFieldTLSClientCertPath).MountPath()
+
+	// The message the server gives when the certificate file is missing.
+	missingBody := `{"errors":{"_":"Encryption key test failed on 127.0.0.1:8091: encryption failed: ` +
+		`could not load cert and key pair: LoadX509KeyPair: error reading cert, open ` + certPath +
+		`: no such file or directory"}}`
+
+	otherKeyBody := strings.ReplaceAll(missingBody, "client-tls.crt", "other-tls.crt")
+
+	cases := []struct {
+		name  string
+		err   error
+		creds earutil.KeyCredentials
+		want  bool
+	}{
+		{
+			name:  "this key's certificate is missing",
+			err:   failedRequestError(http.StatusBadRequest, missingBody),
+			creds: creds,
+			want:  true,
+		},
+		{
+			name:  "another key's certificate is missing",
+			err:   failedRequestError(http.StatusBadRequest, otherKeyBody),
+			creds: creds,
+			want:  false,
+		},
+		{
+			name:  "key server can't be reached",
+			err:   failedRequestError(http.StatusBadRequest, `{"errors":{"_":"Encryption key test failed: connection refused"}}`),
+			creds: creds,
+			want:  false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, isCredentialFileMissingError(tc.err, tc.creds))
+		})
+	}
+}
+
 func TestEncryptionKeyDependency(t *testing.T) {
 	cases := []struct {
 		name string
@@ -629,4 +677,145 @@ func TestSupportsVersion(t *testing.T) {
 	// A cached answer is used as is.
 	cache["8.5.0"] = true
 	assert.True(t, c.supportsVersion("8.5.0", cache))
+}
+
+func TestServerErrorMessage(t *testing.T) {
+	testcases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "global error from a failed key test",
+			body: `{"errors":{"_":"Encryption key test failed on cb-0000.cb.default.svc: Access denied"}}`,
+			want: "Encryption key test failed on cb-0000.cb.default.svc: Access denied",
+		},
+		{
+			name: "field errors are prefixed and sorted",
+			body: `{"errors":{"name":"must be unique","data":{"keyARN":"invalid ARN"}}}`,
+			want: `data: {"keyARN":"invalid ARN"}; name: must be unique`,
+		},
+		{
+			name: "not JSON",
+			body: " Bad Request \n",
+			want: "Bad Request",
+		},
+	}
+
+	for _, testcase := range testcases {
+		t.Run(testcase.name, func(t *testing.T) {
+			assert.Equal(t, testcase.want, serverErrorMessage(testcase.body))
+		})
+	}
+}
+
+func TestOnlyUsageDiffers(t *testing.T) {
+	actual := couchbaseutil.EncryptionKey{
+		Name:  "kms",
+		Type:  couchbaseutil.EncryptionKeyTypeAWSKMSSymmetric,
+		Usage: []string{couchbaseutil.EncryptionKeyUsageConfigEncryption},
+		AWS:   &couchbaseutil.AWSKeyData{KeyARN: "arn:old", Region: "us-east-1"},
+	}
+
+	usageOnly := actual
+	usageOnly.Usage = []string{couchbaseutil.EncryptionKeyUsageConfigEncryption, couchbaseutil.EncryptionKeyUsageLogsEncryption}
+	assert.True(t, onlyUsageDiffers(&usageOnly, &actual))
+
+	newMaterial := usageOnly
+	newMaterial.AWS = &couchbaseutil.AWSKeyData{KeyARN: "arn:new", Region: "us-east-1"}
+	assert.False(t, onlyUsageDiffers(&newMaterial, &actual))
+
+	// The comparison must not change the caller's key.
+	assert.Len(t, usageOnly.Usage, 2)
+}
+
+// TestConfigureAWSKey checks that an AWS key's settings are sent to the server
+// as written, and that a credentials secret becomes the path of its mounted file.
+func TestConfigureAWSKey(t *testing.T) {
+	cases := []struct {
+		name string
+		aws  couchbasev2.CouchbaseEncryptionKeyAWS
+		want couchbaseutil.AWSKeyData
+	}{
+		{
+			name: "credentials secret",
+			aws: couchbasev2.CouchbaseEncryptionKeyAWS{
+				KeyARN:            "arn:aws:kms:us-east-1:123456789012:key/abc",
+				KeyRegion:         "us-east-1",
+				CredentialsSecret: "aws-creds",
+				ProfileName:       "default",
+			},
+			want: couchbaseutil.AWSKeyData{
+				KeyARN:          "arn:aws:kms:us-east-1:123456789012:key/abc",
+				Region:          "us-east-1",
+				CredentialsFile: k8sutil.CouchbaseKeyShadowVolumeMountDir + "/aws-creds-credentials",
+				Profile:         "default",
+			},
+		},
+		{
+			name: "IMDS and no credentials secret",
+			aws: couchbasev2.CouchbaseEncryptionKeyAWS{
+				KeyARN:    "arn:aws:kms:us-east-1:123456789012:key/abc",
+				KeyRegion: "us-east-1",
+				UseIMDS:   true,
+			},
+			want: couchbaseutil.AWSKeyData{
+				KeyARN:  "arn:aws:kms:us-east-1:123456789012:key/abc",
+				Region:  "us-east-1",
+				UseIMDS: true,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			key := &couchbasev2.CouchbaseEncryptionKey{
+				Spec: couchbasev2.CouchbaseEncryptionKeySpec{
+					KeyType: couchbasev2.CouchbaseEncryptionKeyTypeAWS,
+					AWSKey:  &tc.aws,
+				},
+			}
+
+			encryptionKey := &couchbaseutil.EncryptionKey{}
+			(&Cluster{}).configureAWSKey(encryptionKey, key)
+
+			assert.Equal(t, couchbaseutil.EncryptionKeyTypeAWSKMSSymmetric, encryptionKey.Type)
+			assert.Equal(t, tc.want, *encryptionKey.AWS)
+		})
+	}
+}
+
+// TestKMIPKeyData checks that a KMIP key's settings are sent to the server as
+// written, and that local encrypt is used unless native encrypt is asked for.
+func TestKMIPKeyData(t *testing.T) {
+	kmip := &couchbasev2.CouchbaseEncryptionKeyKMIP{
+		Host:        "kmip.example.com",
+		Port:        5696,
+		TimeoutInMs: 5000,
+		KeyID:       "1234",
+	}
+
+	cases := []struct {
+		name     string
+		approach couchbasev2.CouchbaseEncryptionApproach
+		want     couchbaseutil.EncryptionApproach
+	}{
+		{name: "not set", approach: "", want: couchbaseutil.EncryptionApproachLocalEncrypt},
+		{name: "local encrypt", approach: couchbasev2.CouchbaseEncryptionApproachLocalEncrypt, want: couchbaseutil.EncryptionApproachLocalEncrypt},
+		{name: "native encrypt", approach: couchbasev2.CouchbaseEncryptionApproachNativeEncryptDecrypt, want: couchbaseutil.EncryptionApproachNativeEncryptDecrypt},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			kmip.EncryptionApproach = tc.approach
+
+			data := kmipKeyData(kmip)
+
+			assert.Equal(t, "kmip.example.com", data.Host)
+			assert.Equal(t, 5696, data.Port)
+			assert.Equal(t, 5000, data.ReqTimeoutMs)
+			assert.Equal(t, "1234", data.ActiveKey.KMIPID)
+			assert.Equal(t, tc.want, data.EncryptionApproach)
+		})
+	}
 }

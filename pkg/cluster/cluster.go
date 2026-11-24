@@ -182,6 +182,10 @@ type Cluster struct {
 	// rebuilt by reconcileCredentials.
 	readyCredentials map[string]bool
 
+	// encryptionKeyTestFailures maps each key that failed the server's test this
+	// cycle to the server's message. Rebuilt every cycle by reconcileEncryptionKeys.
+	encryptionKeyTestFailures map[string]string
+
 	// unreconcilable records which dependent resources are being skipped this
 	// reconcile cycle, and reports them on their status conditions.
 	unreconcilable *unreconcilable.Tracker

@@ -326,6 +326,7 @@ func (c *Cluster) reconcile() error {
 		(*Cluster).reconcileCloudNativeGatewayService,
 		(*Cluster).reconcileEncryptionKeys,
 		(*Cluster).reconcileEncryptionAtRest,
+		(*Cluster).reconcileEncryptionStatus,
 	}
 
 	if err := postTopologyReconcilers.run(c); err != nil {

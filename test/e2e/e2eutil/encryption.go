@@ -49,6 +49,23 @@ func MustAssertEncryptionKeyExists(t *testing.T, kubernetes *types.Cluster, clus
 	Die(t, fmt.Errorf("encryption key %s not found", keyName))
 }
 
+// MustAssertEncryptionKeyNotExists fails if the server has the named key.
+func MustAssertEncryptionKeyNotExists(t *testing.T, kubernetes *types.Cluster, cluster *couchbasev2.CouchbaseCluster, keyName string) {
+	client, err := CreateAdminConsoleClient(kubernetes, cluster)
+	if err != nil {
+		Die(t, err)
+	}
+
+	keys := couchbaseutil.EncryptionKeyList{}
+	if err := couchbaseutil.ListEncryptionKeys(&keys).On(client.client, client.host); err != nil {
+		Die(t, err)
+	}
+
+	if keys.GetKeyByName(keyName) != nil {
+		Die(t, fmt.Errorf("encryption key %s exists", keyName))
+	}
+}
+
 // getEncryptionKey returns the named key as the server reports it, with usedBy.
 func getEncryptionKey(kubernetes *types.Cluster, cluster *couchbasev2.CouchbaseCluster, keyName string) (*couchbaseutil.EncryptionKeyInfo, error) {
 	client, err := CreateAdminConsoleClient(kubernetes, cluster)

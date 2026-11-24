@@ -12,7 +12,10 @@ package cluster
 
 import (
 	"context"
+	"encoding/json"
 	goerrors "errors"
+	"maps"
+	"net"
 	"net/http"
 	"reflect"
 	"slices"
@@ -78,6 +81,32 @@ func isCredentialFilePendingError(err error, serverFields []string) bool {
 	for _, field := range serverFields {
 		// Quoted, so that a field name inside another word does not match.
 		if strings.Contains(fre.Body, `"`+field+`"`) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// credentialFileMissingMessage is what the server's key test says when it can't
+// open a credential file, such as a client certificate.
+const credentialFileMissingMessage = "no such file or directory"
+
+// isCredentialFileMissingError reports whether the server's key test failed
+// because one of the key's credential files has not reached the pods yet. The
+// test names the file it could not open, so only this key's own files match.
+func isCredentialFileMissingError(err error, creds earutil.KeyCredentials) bool {
+	var fre couchbaseutil.FailedRequestError
+	if !goerrors.As(err, &fre) || fre.StatusCode != http.StatusBadRequest {
+		return false
+	}
+
+	if !strings.Contains(fre.Body, credentialFileMissingMessage) {
+		return false
+	}
+
+	for _, f := range creds.Files {
+		if strings.Contains(fre.Body, f.MountPath()) {
 			return true
 		}
 	}
@@ -397,8 +426,10 @@ func (c *Cluster) reconcileEncryptionKeys() error {
 	// Reset deferred set for this reconcile cycle. Done unconditionally so
 	// that disabling encryption at rest also clears any stale entries.
 	c.deferredEncryptionKeys = nil
+	c.encryptionKeyTestFailures = nil
 
 	if !c.IsEncryptionAtRestManaged() {
+		c.reportEncryptionKeyTestFailures()
 		return nil
 	}
 
@@ -418,7 +449,130 @@ func (c *Cluster) reconcileEncryptionKeys() error {
 		return err
 	}
 
+	c.reportEncryptionKeyTestFailures()
+
 	return nil
+}
+
+// testEncryptionKey asks the server to try key on every node before it is
+// saved. It reports whether the key may be saved; a key that may not is
+// deferred, so settings using it wait too. keyID is nil for a new key.
+func (c *Cluster) testEncryptionKey(key *couchbaseutil.EncryptionKey, keyID *int, creds earutil.KeyCredentials) (bool, error) {
+	// The server fans the test out to every node, so trying another member on a
+	// failure would only run it again.
+	members := c.readyMembers()
+	if members.Empty() {
+		return false, errors.NewStackTracedError(couchbaseutil.ErrMemberError)
+	}
+
+	err := couchbaseutil.TestEncryptionKey(key, keyID).On(c.api, members[members.Names()[0]])
+	if err == nil {
+		return true, nil
+	}
+
+	if isCredentialFilePendingError(err, creds.ServerFields()) || isCredentialFileMissingError(err, creds) {
+		c.deferEncryptionKey(key.Name, "credential file not yet projected to pods")
+		return false, nil
+	}
+
+	var message string
+
+	var fre couchbaseutil.FailedRequestError
+
+	var netErr net.Error
+
+	switch {
+	case goerrors.As(err, &fre) && fre.StatusCode == http.StatusBadRequest:
+		message = serverErrorMessage(fre.Body)
+	case goerrors.As(err, &netErr) && netErr.Timeout():
+		// The server allows each node as long as our client waits, so a hung
+		// KMS times us out before the server can say which node failed.
+		message = "the server did not finish testing the key in time; check every node can reach the key's service"
+	default:
+		return false, err
+	}
+
+	c.markEncryptionKeyDeferred(key.Name)
+
+	if c.encryptionKeyTestFailures == nil {
+		c.encryptionKeyTestFailures = map[string]string{}
+	}
+
+	c.encryptionKeyTestFailures[key.Name] = message
+
+	c.log.Info("Encryption key failed the server's test", "cluster", c.namespacedName(), "name", key.Name,
+		"error", message)
+
+	return false, nil
+}
+
+// reportEncryptionKeyTestFailures sets the cluster condition from this cycle's
+// key tests, and raises a cached event for each failure.
+func (c *Cluster) reportEncryptionKeyTestFailures() {
+	if len(c.encryptionKeyTestFailures) == 0 {
+		c.cluster.Status.ClearCondition(couchbasev2.ClusterConditionEncryptionKeyTestFailed)
+
+		return
+	}
+
+	names := slices.Sorted(maps.Keys(c.encryptionKeyTestFailures))
+
+	messages := make([]string, 0, len(names))
+
+	for _, name := range names {
+		message := c.encryptionKeyTestFailures[name]
+		messages = append(messages, "key `"+name+"`: "+message)
+
+		c.raiseEventCached(k8sutil.EncryptionKeyTestFailedEvent(c.cluster, name, message))
+	}
+
+	c.cluster.Status.SetEncryptionKeyTestFailedCondition(strings.Join(messages, "; "))
+}
+
+// onlyUsageDiffers reports whether requested and actual differ in usage alone.
+func onlyUsageDiffers(requested, actual *couchbaseutil.EncryptionKey) bool {
+	withActualUsage := *requested
+	withActualUsage.Usage = actual.Usage
+
+	return reflect.DeepEqual(withActualUsage, *actual)
+}
+
+// serverErrorMessage returns the messages of a {"errors": {...}} response body,
+// or the body itself if it has none.
+func serverErrorMessage(body string) string {
+	var response struct {
+		Errors map[string]json.RawMessage `json:"errors"`
+	}
+
+	if err := json.Unmarshal([]byte(body), &response); err != nil || len(response.Errors) == 0 {
+		return strings.TrimSpace(body)
+	}
+
+	fields := make([]string, 0, len(response.Errors))
+	for field := range response.Errors {
+		fields = append(fields, field)
+	}
+
+	slices.Sort(fields)
+
+	messages := make([]string, 0, len(fields))
+
+	for _, field := range fields {
+		var message string
+		if err := json.Unmarshal(response.Errors[field], &message); err != nil {
+			// Nested fields, such as data.credentialsFile, stay as JSON.
+			message = string(response.Errors[field])
+		}
+
+		// "_" is the server's key for an error not tied to a field.
+		if field != "_" {
+			message = field + ": " + message
+		}
+
+		messages = append(messages, message)
+	}
+
+	return strings.Join(messages, "; ")
 }
 
 // deleteRemovedEncryptionKeys deletes encryption keys that exist in the cluster but are not in the requested keys.
@@ -544,9 +698,14 @@ func (c *Cluster) reconcileSingleEncryptionKey(requestedKey *couchbasev2.Couchba
 		return err
 	}
 
-	credentialFields := earutil.CredentialsFor(requestedKey).ServerFields()
+	creds := earutil.CredentialsFor(requestedKey)
+	credentialFields := creds.ServerFields()
 
 	if actualKey == nil {
+		if ok, err := c.testEncryptionKey(apiRequestedKey, nil, creds); !ok {
+			return err
+		}
+
 		if err := couchbaseutil.CreateEncryptionKey(apiRequestedKey).On(c.api, c.readyMembers()); err != nil {
 			if isCredentialFilePendingError(err, credentialFields) {
 				c.deferEncryptionKey(apiRequestedKey.Name, "credential file not yet projected to pods")
@@ -591,6 +750,14 @@ func (c *Cluster) reconcileSingleEncryptionKey(requestedKey *couchbasev2.Couchba
 			"cluster", c.namespacedName(), "name", apiRequestedKey.Name, "usages", retained)
 	}
 
+	// A usage change can't break the key, so only test new key material; a
+	// KMS blip then doesn't hold up usage edits.
+	if !onlyUsageDiffers(apiRequestedKey, &actualKey.EncryptionKey) {
+		if ok, err := c.testEncryptionKey(apiRequestedKey, &actualKey.ID, creds); !ok {
+			return err
+		}
+	}
+
 	if err := couchbaseutil.UpdateEncryptionKey(apiRequestedKey, actualKey.ID).On(c.api, c.readyMembers()); err != nil {
 		if isCredentialFilePendingError(err, credentialFields) {
 			c.deferEncryptionKey(apiRequestedKey.Name, "credential file not yet projected to pods")
@@ -626,14 +793,20 @@ func (c *Cluster) supportsVersion(version string, cache map[string]bool) bool {
 // server). The next reconcile will retry. The name is tracked on the
 // Cluster so downstream reconcilers can skip settings that reference it.
 func (c *Cluster) deferEncryptionKey(name, reason string) {
+	c.markEncryptionKeyDeferred(name)
+
+	c.log.Info("Encryption key reconciliation deferred", "cluster", c.namespacedName(), "name", name, "reason", reason)
+	c.raiseEvent(k8sutil.EncryptionKeyPendingPropagationEvent(c.cluster, name, reason))
+}
+
+// markEncryptionKeyDeferred records that a key is not on the server as specified
+// this cycle, so settings that use it are skipped.
+func (c *Cluster) markEncryptionKeyDeferred(name string) {
 	if c.deferredEncryptionKeys == nil {
 		c.deferredEncryptionKeys = map[string]struct{}{}
 	}
 
 	c.deferredEncryptionKeys[name] = struct{}{}
-
-	c.log.Info("Encryption key reconciliation deferred", "cluster", c.namespacedName(), "name", name, "reason", reason)
-	c.raiseEvent(k8sutil.EncryptionKeyPendingPropagationEvent(c.cluster, name, reason))
 }
 
 // isEncryptionKeyDeferred reports whether the named key was skipped earlier
@@ -852,23 +1025,31 @@ func (c *Cluster) configureAWSKey(encryptionKey *couchbaseutil.EncryptionKey, re
 	}
 }
 
-func (c *Cluster) configureKMIPKey(encryptionKey *couchbaseutil.EncryptionKey, requestedKey *couchbasev2.CouchbaseEncryptionKey) error {
-	encryptionKey.Type = couchbaseutil.EncryptionKeyTypeKMIPAES256
-	encryptionKey.KMIP = &couchbaseutil.KMIPKeyData{
-		Host:         requestedKey.Spec.KMIPKey.Host,
-		Port:         requestedKey.Spec.KMIPKey.Port,
-		ReqTimeoutMs: requestedKey.Spec.KMIPKey.TimeoutInMs,
+// kmipKeyData returns the server settings of a KMIP key, apart from the client
+// certificate, key and passphrase, which come from its client secret.
+func kmipKeyData(kmip *couchbasev2.CouchbaseEncryptionKeyKMIP) *couchbaseutil.KMIPKeyData {
+	data := &couchbaseutil.KMIPKeyData{
+		Host:         kmip.Host,
+		Port:         kmip.Port,
+		ReqTimeoutMs: kmip.TimeoutInMs,
 		ActiveKey: couchbaseutil.KMIPActiveKey{
-			KMIPID: requestedKey.Spec.KMIPKey.KeyID,
+			KMIPID: kmip.KeyID,
 		},
 	}
 
 	// Default to local encrypt
-	if requestedKey.Spec.KMIPKey.EncryptionApproach == couchbasev2.CouchbaseEncryptionApproachNativeEncryptDecrypt {
-		encryptionKey.KMIP.EncryptionApproach = couchbaseutil.EncryptionApproachNativeEncryptDecrypt
+	if kmip.EncryptionApproach == couchbasev2.CouchbaseEncryptionApproachNativeEncryptDecrypt {
+		data.EncryptionApproach = couchbaseutil.EncryptionApproachNativeEncryptDecrypt
 	} else {
-		encryptionKey.KMIP.EncryptionApproach = couchbaseutil.EncryptionApproachLocalEncrypt
+		data.EncryptionApproach = couchbaseutil.EncryptionApproachLocalEncrypt
 	}
+
+	return data
+}
+
+func (c *Cluster) configureKMIPKey(encryptionKey *couchbaseutil.EncryptionKey, requestedKey *couchbasev2.CouchbaseEncryptionKey) error {
+	encryptionKey.Type = couchbaseutil.EncryptionKeyTypeKMIPAES256
+	encryptionKey.KMIP = kmipKeyData(requestedKey.Spec.KMIPKey)
 
 	tlsClient, err := c.buildTLSClient(earutil.KMIPTLSClient(requestedKey.Spec.KMIPKey), "spec.kmipKey")
 	if err != nil {

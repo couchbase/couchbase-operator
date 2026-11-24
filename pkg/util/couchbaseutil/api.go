@@ -1271,6 +1271,31 @@ func UpdateEncryptionKey(key *EncryptionKey, keyID int) *Request {
 	return NewRequest((*Client).PutJSON, fmt.Sprintf("/settings/encryptionKeys/%d", keyID), data, nil)
 }
 
+// TestEncryptionKey asks the server to try a key on every node without saving
+// it. keyID is nil for a new key, otherwise the ID of the key it would replace.
+func TestEncryptionKey(key *EncryptionKey, keyID *int) *Request {
+	data, err := json.Marshal(key)
+	if err != nil {
+		return NewRequestError(err)
+	}
+
+	if keyID == nil {
+		return NewRequest((*Client).PostJSON, "/settings/encryptionKeys/test", data, nil)
+	}
+
+	return NewRequest((*Client).PutJSON, fmt.Sprintf("/settings/encryptionKeys/%d/test", *keyID), data, nil)
+}
+
+// GetEncryptionAtRestStatus gets how much system data is encrypted, and any warnings.
+func GetEncryptionAtRestStatus(status *AllEncryptionAtRestStatus) *Request {
+	return NewRequest((*Client).Get, "/settings/security/encryptionAtRest", nil, status)
+}
+
+// ListBucketEncryptionStatuses gets how much of each bucket is encrypted.
+func ListBucketEncryptionStatuses(buckets *BucketEncryptionStatusList) *Request {
+	return NewRequest((*Client).Get, "/pools/default/buckets?skipMap=true", nil, buckets)
+}
+
 func ListEncryptionKeys(keys *EncryptionKeyList) *Request {
 	return NewRequest((*Client).Get, "/settings/encryptionKeys", nil, keys)
 }

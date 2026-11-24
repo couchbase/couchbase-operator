@@ -6370,7 +6370,7 @@ type ClusterCondition struct {
 	Message string `json:"message,omitempty"`
 }
 
-// +kubebuilder:validation:Enum=Available;Balanced;Scaling;ScalingUp;ScalingDown;Upgrading;Hibernating;Error;AutoscaleReady;Synchronized;WaitingBetweenMigrations;Migrating;Rebalancing;ExpandingVolume;BucketMigrating;BucketEvictionMigrating;Unreconcilable;WaitingBetweenUpgrades;MixedMode;ManualInterventionRequired;ServicesMismatch;
+// +kubebuilder:validation:Enum=Available;Balanced;Scaling;ScalingUp;ScalingDown;Upgrading;Hibernating;Error;AutoscaleReady;Synchronized;WaitingBetweenMigrations;Migrating;Rebalancing;ExpandingVolume;BucketMigrating;BucketEvictionMigrating;Unreconcilable;WaitingBetweenUpgrades;MixedMode;ManualInterventionRequired;ServicesMismatch;EncryptionKeyTestFailed;
 type ClusterConditionType string
 
 const (
@@ -6395,6 +6395,7 @@ const (
 	ClusterConditionMixedMode                  ClusterConditionType = "MixedMode"
 	ClusterConditionManualInterventionRequired ClusterConditionType = "ManualInterventionRequired"
 	ClusterConditionServicesMismatch           ClusterConditionType = "ServicesMismatch"
+	ClusterConditionEncryptionKeyTestFailed    ClusterConditionType = "EncryptionKeyTestFailed"
 )
 
 // ClusterStatus defines any read-only status fields for the Couchbase server cluster.
@@ -6449,6 +6450,58 @@ type ClusterStatus struct {
 	// asked. Unset while hibernated means unknown.
 	// +optional
 	HibernatedWithMemcachedBuckets *bool `json:"hibernatedWithMemcachedBuckets,omitempty"`
+
+	// EncryptionAtRest reports how much data Couchbase Server has encrypted at rest.
+	// It is only populated while spec.security.encryptionAtRest.managed is true.
+	// +optional
+	EncryptionAtRest *EncryptionAtRestStatus `json:"encryptionAtRest,omitempty"`
+}
+
+// EncryptionAtRestStatus reports encryption at rest as Couchbase Server sees it,
+// aggregated over every node.
+type EncryptionAtRestStatus struct {
+	// SystemData reports each kind of data that does not belong to a bucket,
+	// named as in spec.security.encryptionAtRest (configuration, audit or log).
+	// +optional
+	SystemData []EncryptionDataStatus `json:"systemData,omitempty"`
+
+	// Buckets reports each bucket's data, named as in Couchbase Server.
+	// +optional
+	Buckets []EncryptionDataStatus `json:"buckets,omitempty"`
+}
+
+// EncryptionDataState is how much of some data is encrypted.
+// +kubebuilder:validation:Enum=Encrypted;PartiallyEncrypted;Unencrypted;Unknown
+type EncryptionDataState string
+
+const (
+	EncryptionDataStateEncrypted          EncryptionDataState = "Encrypted"
+	EncryptionDataStatePartiallyEncrypted EncryptionDataState = "PartiallyEncrypted"
+	EncryptionDataStateUnencrypted        EncryptionDataState = "Unencrypted"
+	EncryptionDataStateUnknown            EncryptionDataState = "Unknown"
+)
+
+// EncryptionDataStatus reports how much of a bucket's or a kind of system data's
+// files are encrypted.
+type EncryptionDataStatus struct {
+	// Name is the bucket name, or the kind of system data.
+	Name string `json:"name"`
+
+	// DataStatus is Encrypted, PartiallyEncrypted, Unencrypted, or Unknown while
+	// some node has not reported yet.
+	DataStatus EncryptionDataState `json:"dataStatus"`
+
+	// DataKeys is the number of data encryption keys in use.
+	// +optional
+	DataKeys *int `json:"dataKeys,omitempty"`
+
+	// OldestDataKeyCreated is when the oldest data encryption key in use was created.
+	// +optional
+	OldestDataKeyCreated *metav1.Time `json:"oldestDataKeyCreated,omitempty"`
+
+	// Issues lists problems Couchbase Server reports, such as keys it failed to read.
+	// +optional
+	Issues []string `json:"issues,omitempty"`
 }
 
 // ServerClassStatus summarizes memory allocations to make configuration easier.

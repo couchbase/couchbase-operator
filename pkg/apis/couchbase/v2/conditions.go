@@ -23,6 +23,10 @@ const (
 	// Operator is skipping a dependent resource.
 	ConditionTypeUnreconcilable = "Unreconcilable"
 
+	// ConditionTypeEncrypted is the condition type reporting whether Couchbase
+	// Server has encrypted a bucket's data at rest.
+	ConditionTypeEncrypted = "Encrypted"
+
 	// unreconcilableMessageSeparator separates the judging cluster's name from
 	// the human readable detail within a condition message. A CouchbaseCluster
 	// name is a DNS label, so it can never contain this separator itself.
@@ -108,15 +112,7 @@ func doesConditionMatch(condition *metav1.Condition, status metav1.ConditionStat
 // CouchbaseCluster. The returned pointer aliases the object's own slice, so do
 // not hold on to it across a SetConditions.
 func GetUnreconcilable(object UnreconcilableAware, clusterName string) (*metav1.Condition, bool) {
-	conditions := object.GetConditions()
-
-	for i := range conditions {
-		if isUnreconcilableFor(&conditions[i], clusterName) {
-			return &conditions[i], true
-		}
-	}
-
-	return nil, false
+	return GetClusterCondition(object, ConditionTypeUnreconcilable, clusterName)
 }
 
 // SetUnreconcilable upserts the Unreconcilable condition for the named
@@ -127,13 +123,37 @@ func GetUnreconcilable(object UnreconcilableAware, clusterName string) (*metav1.
 func SetUnreconcilable(object UnreconcilableAware, clusterName string, status metav1.ConditionStatus,
 	reason, detail string, observedGeneration int64, now metav1.Time,
 ) bool {
+	return SetClusterCondition(object, ConditionTypeUnreconcilable, clusterName, status, reason, detail,
+		observedGeneration, now)
+}
+
+// GetClusterCondition returns the condition of a type recorded by the named
+// CouchbaseCluster. The returned pointer aliases the object's own slice.
+func GetClusterCondition(object UnreconcilableAware, conditionType, clusterName string) (*metav1.Condition, bool) {
+	conditions := object.GetConditions()
+
+	for i := range conditions {
+		if isConditionFor(&conditions[i], conditionType, clusterName) {
+			return &conditions[i], true
+		}
+	}
+
+	return nil, false
+}
+
+// SetClusterCondition upserts the condition of a type for the named
+// CouchbaseCluster, and reports whether anything besides LastTransitionTime
+// changed. See UnreconcilableMessage for why the cluster name is in the message.
+func SetClusterCondition(object UnreconcilableAware, conditionType, clusterName string, status metav1.ConditionStatus,
+	reason, detail string, observedGeneration int64, now metav1.Time,
+) bool {
 	message := UnreconcilableMessage(clusterName, detail)
 	conditions := object.GetConditions()
 
 	for i := range conditions {
 		condition := &conditions[i]
 
-		if !isUnreconcilableFor(condition, clusterName) {
+		if !isConditionFor(condition, conditionType, clusterName) {
 			continue
 		}
 
@@ -157,7 +177,7 @@ func SetUnreconcilable(object UnreconcilableAware, clusterName string, status me
 	}
 
 	object.SetConditions(append(conditions, metav1.Condition{
-		Type:               ConditionTypeUnreconcilable,
+		Type:               conditionType,
 		Status:             status,
 		ObservedGeneration: observedGeneration,
 		LastTransitionTime: now,
@@ -168,11 +188,26 @@ func SetUnreconcilable(object UnreconcilableAware, clusterName string, status me
 	return true
 }
 
-// isUnreconcilableFor reports whether a condition is the Unreconcilable entry
-// belonging to the named cluster.
-func isUnreconcilableFor(condition *metav1.Condition, clusterName string) bool {
-	return condition.Type == ConditionTypeUnreconcilable &&
-		UnreconcilableClusterName(condition) == clusterName
+// RemoveClusterCondition drops the condition of a type recorded by the named
+// CouchbaseCluster, and reports whether there was one.
+func RemoveClusterCondition(object UnreconcilableAware, conditionType, clusterName string) bool {
+	conditions := object.GetConditions()
+
+	for i := range conditions {
+		if isConditionFor(&conditions[i], conditionType, clusterName) {
+			object.SetConditions(append(conditions[:i:i], conditions[i+1:]...))
+
+			return true
+		}
+	}
+
+	return false
+}
+
+// isConditionFor reports whether a condition is the entry of a type belonging
+// to the named cluster.
+func isConditionFor(condition *metav1.Condition, conditionType, clusterName string) bool {
+	return condition.Type == conditionType && UnreconcilableClusterName(condition) == clusterName
 }
 
 // UnreconcilableAware implementations.

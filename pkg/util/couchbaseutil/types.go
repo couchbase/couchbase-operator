@@ -2742,7 +2742,56 @@ type EncryptionKeyInfo struct {
 	// UsedBy is read-only. It lists DEKs still encrypted by this key even once
 	// their entity no longer selects it, which is what blocks a usage removal.
 	UsedBy []EncryptionKeyUsedBy `json:"usedBy,omitempty"`
+
+	// TestResults and Warnings are read-only and 8.5.0+.
+	TestResults *EncryptionKeyTestResults `json:"testResults,omitempty"`
+	Warnings    []string                  `json:"warnings,omitempty"`
 }
+
+// EncryptionKeyTestResultError is the TestResults status of a key that failed
+// the server's periodic test.
+const EncryptionKeyTestResultError = "error"
+
+// EncryptionKeyTestResults is the outcome of the server's periodic key test.
+type EncryptionKeyTestResults struct {
+	Status      string   `json:"status"`
+	Description string   `json:"description"`
+	ErrorNodes  []string `json:"errorNodes,omitempty"`
+}
+
+// Encryption data status values, as reported in EncryptionAtRestInfo.
+const (
+	EncryptionDataStatusEncrypted          = "encrypted"
+	EncryptionDataStatusPartiallyEncrypted = "partiallyEncrypted"
+	EncryptionDataStatusUnencrypted        = "unencrypted"
+)
+
+// EncryptionAtRestInfo is how much of one bucket's or one kind of system
+// data's files the server has encrypted, aggregated over every node.
+type EncryptionAtRestInfo struct {
+	DataStatus                string   `json:"dataStatus"`
+	DEKNumber                 *int     `json:"dekNumber,omitempty"`
+	OldestDEKCreationDatetime string   `json:"oldestDekCreationDatetime,omitempty"`
+	Issues                    []string `json:"issues,omitempty"`
+}
+
+// EncryptionAtRestStatus is the read-only part of one kind of system data's
+// encryption at rest settings. Warnings are 8.5.0+.
+type EncryptionAtRestStatus struct {
+	Info     *EncryptionAtRestInfo `json:"info,omitempty"`
+	Warnings []string              `json:"warnings,omitempty"`
+}
+
+// AllEncryptionAtRestStatus is keyed by the settings path segment, such as "config".
+type AllEncryptionAtRestStatus map[string]EncryptionAtRestStatus
+
+// BucketEncryptionStatus is the part of a bucket listing about encryption at rest.
+type BucketEncryptionStatus struct {
+	Name                 string                `json:"name"`
+	EncryptionAtRestInfo *EncryptionAtRestInfo `json:"encryptionAtRestInfo,omitempty"`
+}
+
+type BucketEncryptionStatusList []BucketEncryptionStatus
 
 func (k *EncryptionKeyInfo) CanEncryptBucket(bucketName string) bool {
 	return usagePermits(k.Usage, BucketEncryptionUsage(bucketName))

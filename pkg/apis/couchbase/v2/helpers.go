@@ -915,6 +915,11 @@ func (cs *ClusterStatus) SetErrorCondition(message string) {
 	cs.setClusterCondition(c)
 }
 
+func (cs *ClusterStatus) SetEncryptionKeyTestFailedCondition(message string) {
+	c := newClusterCondition(ClusterConditionEncryptionKeyTestFailed, v1.ConditionTrue, "EncryptionKeyTestFailed", message)
+	cs.setClusterCondition(c)
+}
+
 func (cs *ClusterStatus) SetUnreconcilableCondition(message string) {
 	c := newClusterCondition(ClusterUnreconcilable, v1.ConditionTrue, "Unreconcilable", message)
 	cs.setClusterCondition(c)

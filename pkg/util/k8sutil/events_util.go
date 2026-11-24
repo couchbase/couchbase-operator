@@ -138,6 +138,8 @@ const (
 	EventReasonEncryptionKeyDeleted            = "EncryptionKeyDeleted"
 	EventReasonEncryptionKeyPendingPropagation = "EncryptionKeyPendingPropagation"
 	EventReasonBucketEncryptionPending         = "BucketEncryptionPending"
+	EventReasonEncryptionKeyTestFailed         = "EncryptionKeyTestFailed"
+	EventReasonEncryptionAtRestWarning         = "EncryptionAtRestWarning"
 
 	// Services mismatch.
 	EventReasonServicesMismatch = "ServicesMismatch"
@@ -839,6 +841,26 @@ func BucketEncryptionPendingEvent(cl *couchbasev2.CouchbaseCluster, bucketName, 
 	event.Type = v1.EventTypeNormal
 	event.Reason = EventReasonBucketEncryptionPending
 	event.Message = fmt.Sprintf("Bucket `%s` is waiting for encryption key `%s`, %s", bucketName, keyName, reason)
+
+	return event
+}
+
+func EncryptionKeyTestFailedEvent(cl *couchbasev2.CouchbaseCluster, name, message string) *v1.Event {
+	event := newClusterEvent(cl)
+	event.Type = v1.EventTypeWarning
+	event.Reason = EventReasonEncryptionKeyTestFailed
+	event.Message = fmt.Sprintf("Encryption key `%s` failed the server's test and was not saved: %s", name, message)
+
+	return event
+}
+
+// EncryptionAtRestWarningEvent reports a server warning about subject, such as
+// a key or a kind of system data.
+func EncryptionAtRestWarningEvent(cl *couchbasev2.CouchbaseCluster, subject, message string) *v1.Event {
+	event := newClusterEvent(cl)
+	event.Type = v1.EventTypeWarning
+	event.Reason = EventReasonEncryptionAtRestWarning
+	event.Message = fmt.Sprintf("Couchbase Server warns about %s: %s", subject, message)
 
 	return event
 }
