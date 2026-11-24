@@ -33,6 +33,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	k8stypes "k8s.io/apimachinery/pkg/types"
 )
 
 // encryptionKeyDependency returns the name of the encryption key that key
@@ -280,12 +281,7 @@ func (c *Cluster) reconcileDropDEKBucket() error {
 			"failedBuckets", failedBuckets)
 	}
 
-	_, err := c.k8s.CouchbaseClient.
-		CouchbaseV2().
-		CouchbaseClusters(c.cluster.Namespace).
-		Update(context.Background(), c.cluster, metav1.UpdateOptions{})
-
-	if err != nil {
+	if err := c.patchDropDEKAnnotation(constants.AnnotationDropDEKBucket, failedBuckets); err != nil {
 		c.log.Error(err, "Failed to update drop DEK annotation",
 			"cluster", c.namespacedName())
 		return err
@@ -345,18 +341,36 @@ func (c *Cluster) reconcileDropDEKSystem() error {
 			"failedTypes", failedTypes)
 	}
 
-	_, err := c.k8s.CouchbaseClient.
-		CouchbaseV2().
-		CouchbaseClusters(c.cluster.Namespace).
-		Update(context.Background(), c.cluster, metav1.UpdateOptions{})
-
-	if err != nil {
+	if err := c.patchDropDEKAnnotation(constants.AnnotationDropDEKSystem, failedTypes); err != nil {
 		c.log.Error(err, "Failed to update drop DEK system annotation",
 			"cluster", c.namespacedName())
 		return err
 	}
 
 	return nil
+}
+
+// patchDropDEKAnnotation sets a drop DEK annotation to the items left to retry, removing it
+// when there are none. A patch can't conflict with a stale cached cluster like an update can.
+func (c *Cluster) patchDropDEKAnnotation(key string, remaining []string) error {
+	var value interface{}
+	if len(remaining) > 0 {
+		value = strings.Join(remaining, ",")
+	}
+
+	patch, err := json.Marshal(map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"annotations": map[string]interface{}{key: value},
+		},
+	})
+	if err != nil {
+		return errors.NewStackTracedError(err)
+	}
+
+	_, err = c.k8s.CouchbaseClient.CouchbaseV2().CouchbaseClusters(c.cluster.Namespace).
+		Patch(context.Background(), c.cluster.Name, k8stypes.MergePatchType, patch, metav1.PatchOptions{})
+
+	return err
 }
 
 // reconcileEncryptionAtRestSettings reconciles the encryption at rest settings for
