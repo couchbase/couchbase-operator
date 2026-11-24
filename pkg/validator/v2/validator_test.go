@@ -2678,11 +2678,11 @@ func TestNamesUniqueSameResourceReachedTwice(t *testing.T) {
 	}
 
 	checkCollections := func(v *types.Validator) error {
-		return checkScopeCollectionsUnique(v, "default", couchbasev2.ScopeGroupCRDResourceKind, "scope-grp", collections)
+		return checkScopeCollectionsUnique(v, "default", couchbasev2.ScopeGroupCRDResourceKind, "scope-grp", collections, nameFirstDefinition{})
 	}
 
 	checkScopes := func(v *types.Validator) error {
-		return checkBucketScopesUnique(v, "default", couchbasev2.BucketCRDResourceKind, "bucket0", scopes)
+		return checkBucketScopesUnique(v, "default", couchbasev2.BucketCRDResourceKind, "bucket0", scopes, nameFirstDefinition{})
 	}
 
 	testcases := []struct {

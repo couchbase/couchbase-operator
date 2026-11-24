@@ -114,7 +114,7 @@ func (c *Cluster) reconcileScopes(bucket couchbasev2.AbstractBucket) error {
 		return err
 	}
 
-	scopes, err := c.gatherScopes(bucket)
+	scopes, skipped, err := c.gatherScopes(bucket)
 	if err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func (c *Cluster) reconcileScopes(bucket couchbasev2.AbstractBucket) error {
 			continue
 		}
 
-		if c.unreconcilable.IsSkipped(couchbasev2.ScopeCRDResourceKind, scope.Name) {
+		if skipped[scope.Name] {
 			continue
 		}
 
@@ -200,16 +200,18 @@ func (c *Cluster) reconcileScopes(bucket couchbasev2.AbstractBucket) error {
 // gatherScopes looks up all scopes that are referenced by a bucket and returns
 // a list of scopes that should exist.  Only active resources that are referenced are
 // considered.  This is the point where we also worry about the indestructable default
-// collection, and system scope.
-func (c *Cluster) gatherScopes(bucket couchbasev2.AbstractBucket) ([]*couchbasev2.CouchbaseScope, error) {
+// collection, and system scope.  Scopes owned by skipped resources are returned so they aren't deleted.
+func (c *Cluster) gatherScopes(bucket couchbasev2.AbstractBucket) ([]*couchbasev2.CouchbaseScope, map[string]bool, error) {
 	var scopes []*couchbasev2.CouchbaseScope
 
 	var defaultScopeDefined bool
 
-	c.gatherScopesExplicit(bucket, &scopes, &defaultScopeDefined)
+	skipped := map[string]bool{}
 
-	if err := c.gatherScopesImplicit(bucket, &scopes, &defaultScopeDefined); err != nil {
-		return nil, err
+	c.gatherScopesExplicit(bucket, &scopes, skipped, &defaultScopeDefined)
+
+	if err := c.gatherScopesImplicit(bucket, &scopes, skipped, &defaultScopeDefined); err != nil {
+		return nil, nil, err
 	}
 
 	// Couchbase mandates that a default scope exist, to make our life easier
@@ -225,7 +227,7 @@ func (c *Cluster) gatherScopes(bucket couchbasev2.AbstractBucket) ([]*couchbasev
 
 	addSystemScope, err := c.IsAtLeastVersion("7.6.0")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if addSystemScope {
@@ -236,13 +238,13 @@ func (c *Cluster) gatherScopes(bucket couchbasev2.AbstractBucket) ([]*couchbasev
 		})
 	}
 
-	return uniqueByCouchbaseName(scopes), nil
+	return uniqueByCouchbaseName(scopes), skipped, nil
 }
 
 // gatherScopesExplicit collects all scopes that are explicitly referenced by
 // the bucket, and appends then to the list.  Scope groups are expanded into individual
 // scopes for data consistency.
-func (c *Cluster) gatherScopesExplicit(bucket couchbasev2.AbstractBucket, scopes *[]*couchbasev2.CouchbaseScope, defaultScopeDefined *bool) {
+func (c *Cluster) gatherScopesExplicit(bucket couchbasev2.AbstractBucket, scopes *[]*couchbasev2.CouchbaseScope, skipped map[string]bool, defaultScopeDefined *bool) {
 	spec := bucket.GetScopes()
 
 	if spec == nil {
@@ -261,6 +263,7 @@ func (c *Cluster) gatherScopesExplicit(bucket couchbasev2.AbstractBucket, scopes
 			}
 
 			if c.unreconcilable.IsSkipped(couchbasev2.ScopeCRDResourceKind, scope.Name) {
+				skipped[scope.CouchbaseName()] = true
 				continue
 			}
 
@@ -279,6 +282,10 @@ func (c *Cluster) gatherScopesExplicit(bucket couchbasev2.AbstractBucket, scopes
 			}
 
 			if c.unreconcilable.IsSkipped(couchbasev2.ScopeGroupCRDResourceKind, scopeGroup.Name) {
+				for _, name := range scopeGroup.Spec.Names {
+					skipped[string(name)] = true
+				}
+
 				continue
 			}
 
@@ -299,7 +306,7 @@ func (c *Cluster) gatherScopesExplicit(bucket couchbasev2.AbstractBucket, scopes
 // gatherScopesImplicit collects all scopes that are implicitly referenced by
 // the bucket, and appends them to the list.  Scope groups are expanded into individual
 // scopes for data consistency.
-func (c *Cluster) gatherScopesImplicit(bucket couchbasev2.AbstractBucket, scopes *[]*couchbasev2.CouchbaseScope, defaultScopeDefined *bool) error {
+func (c *Cluster) gatherScopesImplicit(bucket couchbasev2.AbstractBucket, scopes *[]*couchbasev2.CouchbaseScope, skipped map[string]bool, defaultScopeDefined *bool) error {
 	spec := bucket.GetScopes()
 
 	if spec.Selector == nil {
@@ -316,6 +323,11 @@ func (c *Cluster) gatherScopesImplicit(bucket couchbasev2.AbstractBucket, scopes
 			continue
 		}
 
+		if c.unreconcilable.IsSkipped(couchbasev2.ScopeCRDResourceKind, scope.Name) {
+			skipped[scope.CouchbaseName()] = true
+			continue
+		}
+
 		if scope.Spec.DefaultScope {
 			*defaultScopeDefined = true
 		}
@@ -325,6 +337,14 @@ func (c *Cluster) gatherScopesImplicit(bucket couchbasev2.AbstractBucket, scopes
 
 	for _, scopeGroup := range c.k8s.CouchbaseScopeGroups.List() {
 		if !selector.Matches(labels.Set(scopeGroup.Labels)) {
+			continue
+		}
+
+		if c.unreconcilable.IsSkipped(couchbasev2.ScopeGroupCRDResourceKind, scopeGroup.Name) {
+			for _, name := range scopeGroup.Spec.Names {
+				skipped[string(name)] = true
+			}
+
 			continue
 		}
 
@@ -427,7 +447,7 @@ func (c *Cluster) reconcileCollectionSettings(bucket couchbasev2.AbstractBucket,
 //
 //nolint:gocognit
 func (c *Cluster) reconcileCollections(bucket couchbasev2.AbstractBucket, scope *couchbasev2.CouchbaseScope, current *couchbaseutil.ScopeList, raiseEvent *bool) error {
-	collections, err := c.gatherCollections(scope)
+	collections, skipped, err := c.gatherCollections(scope)
 	if err != nil {
 		return err
 	}
@@ -441,7 +461,7 @@ func (c *Cluster) reconcileCollections(bucket couchbasev2.AbstractBucket, scope 
 
 	// Delete collections using an exhaustive search.
 	for _, collection := range current.GetScope(scope.CouchbaseName()).Collections {
-		if c.unreconcilable.IsSkipped(couchbasev2.CollectionCRDResourceKind, collection.Name) {
+		if skipped[collection.Name] {
 			continue
 		}
 
@@ -532,14 +552,17 @@ func (c *Cluster) reconcileCollections(bucket couchbasev2.AbstractBucket, scope 
 
 // gatherCollections looks up all collections that are referenced by this scope.  We need to
 // be aware that the default scope may have a default collection, and we should keep it alive
-// if the user has indicated it should be.
-func (c *Cluster) gatherCollections(scope *couchbasev2.CouchbaseScope) ([]*couchbasev2.CouchbaseCollection, error) {
+// if the user has indicated it should be.  Collections owned by skipped resources are returned so
+// they aren't deleted.
+func (c *Cluster) gatherCollections(scope *couchbasev2.CouchbaseScope) ([]*couchbasev2.CouchbaseCollection, map[string]bool, error) {
 	var collections []*couchbasev2.CouchbaseCollection
 
-	c.gatherCollectionsExplicit(scope, &collections)
+	skipped := map[string]bool{}
 
-	if err := c.gatherCollectionsImplicit(scope, &collections); err != nil {
-		return nil, err
+	c.gatherCollectionsExplicit(scope, &collections, skipped)
+
+	if err := c.gatherCollectionsImplicit(scope, &collections, skipped); err != nil {
+		return nil, nil, err
 	}
 
 	// When Couchbase creates a bucket, it will also create a default scope, and a
@@ -553,7 +576,7 @@ func (c *Cluster) gatherCollections(scope *couchbasev2.CouchbaseScope) ([]*couch
 		})
 	}
 
-	return uniqueByCouchbaseName(collections), nil
+	return uniqueByCouchbaseName(collections), skipped, nil
 }
 
 // uniqueByCouchbaseName keeps the first of each name, as a resource referenced and selected is gathered twice.
@@ -572,7 +595,7 @@ func uniqueByCouchbaseName[T interface{ CouchbaseName() string }](items []T) []T
 // gatherCollectionsExplicit collects all collections that are explicitly referenced by
 // the scope, and appends then to the list.  Collection groups are expanded into individual
 // collections for data consistency.
-func (c *Cluster) gatherCollectionsExplicit(scope *couchbasev2.CouchbaseScope, collections *[]*couchbasev2.CouchbaseCollection) {
+func (c *Cluster) gatherCollectionsExplicit(scope *couchbasev2.CouchbaseScope, collections *[]*couchbasev2.CouchbaseCollection, skipped map[string]bool) {
 	if scope.Spec.Collections == nil {
 		return
 	}
@@ -589,6 +612,7 @@ func (c *Cluster) gatherCollectionsExplicit(scope *couchbasev2.CouchbaseScope, c
 			}
 
 			if c.unreconcilable.IsSkipped(couchbasev2.CollectionCRDResourceKind, collection.Name) {
+				skipped[collection.CouchbaseName()] = true
 				continue
 			}
 
@@ -603,6 +627,10 @@ func (c *Cluster) gatherCollectionsExplicit(scope *couchbasev2.CouchbaseScope, c
 			}
 
 			if c.unreconcilable.IsSkipped(couchbasev2.CollectionGroupCRDResourceKind, collectionGroup.Name) {
+				for _, name := range collectionGroup.Spec.Names {
+					skipped[string(name)] = true
+				}
+
 				continue
 			}
 
@@ -624,7 +652,7 @@ func (c *Cluster) gatherCollectionsExplicit(scope *couchbasev2.CouchbaseScope, c
 // gatherCollectionsImplicit collects all collections that are implicitly referenced by
 // the scope, and appends them to the list.  Collection groups are expanded into individual
 // collections for data consistency.
-func (c *Cluster) gatherCollectionsImplicit(scope *couchbasev2.CouchbaseScope, collections *[]*couchbasev2.CouchbaseCollection) error {
+func (c *Cluster) gatherCollectionsImplicit(scope *couchbasev2.CouchbaseScope, collections *[]*couchbasev2.CouchbaseCollection, skipped map[string]bool) error {
 	if scope.Spec.Collections == nil || scope.Spec.Collections.Selector == nil {
 		return nil
 	}
@@ -635,11 +663,12 @@ func (c *Cluster) gatherCollectionsImplicit(scope *couchbasev2.CouchbaseScope, c
 	}
 
 	for _, collection := range c.k8s.CouchbaseCollections.List() {
-		if c.unreconcilable.IsSkipped(couchbasev2.CollectionCRDResourceKind, collection.Name) {
+		if !selector.Matches(labels.Set(collection.Labels)) {
 			continue
 		}
 
-		if !selector.Matches(labels.Set(collection.Labels)) {
+		if c.unreconcilable.IsSkipped(couchbasev2.CollectionCRDResourceKind, collection.Name) {
+			skipped[collection.CouchbaseName()] = true
 			continue
 		}
 
@@ -647,11 +676,15 @@ func (c *Cluster) gatherCollectionsImplicit(scope *couchbasev2.CouchbaseScope, c
 	}
 
 	for _, collectionGroup := range c.k8s.CouchbaseCollectionGroups.List() {
-		if c.unreconcilable.IsSkipped(couchbasev2.CollectionGroupCRDResourceKind, collectionGroup.Name) {
+		if !selector.Matches(labels.Set(collectionGroup.Labels)) {
 			continue
 		}
 
-		if !selector.Matches(labels.Set(collectionGroup.Labels)) {
+		if c.unreconcilable.IsSkipped(couchbasev2.CollectionGroupCRDResourceKind, collectionGroup.Name) {
+			for _, name := range collectionGroup.Spec.Names {
+				skipped[string(name)] = true
+			}
+
 			continue
 		}
 

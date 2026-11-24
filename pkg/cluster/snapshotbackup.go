@@ -327,7 +327,7 @@ func (c *Cluster) snapshotBackupResourceNames() (bucketNames, scopeNames, collec
 	}
 
 	for _, bucket := range scopedBuckets {
-		scopes, err := c.gatherScopes(bucket)
+		scopes, _, err := c.gatherScopes(bucket)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -336,7 +336,7 @@ func (c *Cluster) snapshotBackupResourceNames() (bucketNames, scopeNames, collec
 			scopeName := bucket.GetCouchbaseName() + "." + scope.CouchbaseName()
 			scopeNames = append(scopeNames, scopeName)
 
-			collections, err := c.gatherCollections(scope)
+			collections, _, err := c.gatherCollections(scope)
 			if err != nil {
 				return nil, nil, nil, err
 			}

@@ -528,6 +528,7 @@ func registerTests() {
 		framework.NewTestDef(TestCollectionCreateImplicit).WithTags(TagSuiteP0, TagFeatureCollections),
 		framework.NewTestDef(TestCollectionWithAnnotations).WithTags(TagSuiteP0, TagFeatureCollections),
 		framework.NewTestDef(TestCollectionCreateMixed).WithTags(TagSuiteP0, TagFeatureCollections),
+		framework.NewTestDef(TestCollectionGroupClashKeepsCollections).WithTags(TagSuiteP1, TagFeatureCollections),
 		framework.NewTestDef(TestCollectionDelete).WithTags(TagSuiteP0, TagFeatureCollections),
 		framework.NewTestDef(TestCollectionUnmanaged).WithTags(TagSuiteP0, TagFeatureCollections),
 		framework.NewTestDef(TestDefaultCollectionDeletion).WithTags(TagSuiteP0, TagFeatureCollections),

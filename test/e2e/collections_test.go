@@ -11,7 +11,9 @@ licenses/APL2.txt.
 package e2e
 
 import (
+	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"github.com/couchbase/couchbase-operator/test/e2e/framework"
 
 	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // defaultLabelSelector is used to select scope and collection
@@ -435,6 +438,59 @@ func TestCollectionCreateMixed(t *testing.T) {
 	}
 
 	ValidateEvents(t, kubernetes, cluster, expectedEvents)
+}
+
+// TestCollectionGroupClashKeepsCollections tests that collection groups skipped for a name
+// clash keep their collections, groups in other scopes still reconcile, and admission
+// rejects a new group that clashes.
+func TestCollectionGroupClashKeepsCollections(t *testing.T) {
+	f := framework.Global
+
+	kubernetes, cleanup := f.SetupTest(t)
+	defer cleanup()
+
+	framework.Requires(t, kubernetes).AtLeastVersion("7.0.0").CouchbaseBucket()
+
+	clusterSize := 1
+	scopeName := "pinky"
+	otherScopeName := "the-brain"
+	otherLabels := map[string]string{"group": "other"}
+
+	// Each scope group selects collection groups by its own label.
+	e2eutil.NewCollectionGroup("collections1", "buttons", "mindy").WithLabels(defaultLabelSelector).MustCreate(t, kubernetes)
+	scopeGroup := e2eutil.NewScopeGroup("group1", scopeName).WithLabelSelector(defaultLabelSelector).MustCreate(t, kubernetes)
+	otherScopeGroup := e2eutil.NewScopeGroup("group2", otherScopeName).WithLabelSelector(otherLabels).MustCreate(t, kubernetes)
+
+	bucket := e2eutil.MustGetBucket(f.BucketType, f.CompressionMode)
+	e2eutil.LinkBucketToScopesExplicit(bucket, scopeGroup, otherScopeGroup)
+	bucket = e2eutil.MustNewBucket(t, kubernetes, bucket)
+
+	cluster := clusterOptions().WithEphemeralTopology(clusterSize).MustCreate(t, kubernetes)
+
+	expected := e2eutil.NewExpectedScopesAndCollections().WithIgnoreSystemScope().WithDefaultScopeAndCollection()
+	expected.WithScope(scopeName).WithCollections("buttons", "mindy")
+	expected.WithScope(otherScopeName)
+	e2eutil.MustWaitForScopesAndCollections(t, kubernetes, cluster, bucket, expected, time.Minute)
+
+	// Sneak a clashing group past admission, so the Operator skips the clashing scope.
+	clashing := e2eutil.NewCollectionGroup("collections2", "mindy", "brain").WithLabels(defaultLabelSelector).Generate()
+	clashing.Annotations = skipDAC()
+	e2eutil.MustCreateCollectionGroup(t, kubernetes, clashing)
+
+	// The skipped scope keeps its collections, and the clashing group's are not created.
+	e2eutil.MustAssertScopesAndCollectionsFor(t, kubernetes, cluster, bucket, expected, 6*requeueInterval)
+
+	// A group in another scope is admitted and reconciled.
+	e2eutil.NewCollectionGroup("collections3", "snowball").WithLabels(otherLabels).MustCreate(t, kubernetes)
+
+	expected.WithScope(otherScopeName).WithCollections("snowball")
+	e2eutil.MustWaitForScopesAndCollections(t, kubernetes, cluster, bucket, expected, time.Minute)
+
+	// A new group that clashes is turned away by admission.
+	rejected := e2eutil.NewCollectionGroup("collections4", "buttons").WithLabels(defaultLabelSelector).Generate()
+	if _, err := kubernetes.CRClient.CouchbaseV2().CouchbaseCollectionGroups(kubernetes.Namespace).Create(context.Background(), rejected, metav1.CreateOptions{}); err == nil || !strings.Contains(err.Error(), "redefined") {
+		e2eutil.Die(t, fmt.Errorf("expected admission to reject a clashing collection group, got %w", err))
+	}
 }
 
 // TestCollectionDelete tests collections are deleted when they are asked to
