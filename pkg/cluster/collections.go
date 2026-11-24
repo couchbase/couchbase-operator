@@ -12,6 +12,7 @@ package cluster
 
 import (
 	"reflect"
+	"slices"
 
 	couchbasev2 "github.com/couchbase/couchbase-operator/pkg/apis/couchbase/v2"
 	"github.com/couchbase/couchbase-operator/pkg/util/annotations"
@@ -238,7 +239,7 @@ func (c *Cluster) gatherScopes(bucket couchbasev2.AbstractBucket) ([]*couchbasev
 		})
 	}
 
-	return scopes, nil
+	return uniqueByCouchbaseName(scopes), nil
 }
 
 // gatherScopesExplicit collects all scopes that are explicitly referenced by
@@ -540,7 +541,23 @@ func (c *Cluster) gatherCollections(scope *couchbasev2.CouchbaseScope) ([]*couch
 		})
 	}
 
-	return collections, nil
+	return uniqueByCouchbaseName(collections), nil
+}
+
+// uniqueByCouchbaseName keeps the first of each name, as a resource referenced and selected is gathered twice.
+func uniqueByCouchbaseName[T interface{ CouchbaseName() string }](items []T) []T {
+	seen := make(map[string]struct{}, len(items))
+
+	return slices.DeleteFunc(items, func(item T) bool {
+		name := item.CouchbaseName()
+		if _, dup := seen[name]; dup {
+			return true
+		}
+
+		seen[name] = struct{}{}
+
+		return false
+	})
 }
 
 // gatherCollectionsExplicit collects all collections that are explicitly referenced by
