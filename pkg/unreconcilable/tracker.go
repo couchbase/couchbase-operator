@@ -97,6 +97,22 @@ type Ref struct {
 	Name string
 }
 
+// Selected is the set of resources a CouchbaseCluster reconciles. Flush only
+// reports the cluster's verdict on these.
+type Selected map[Ref]struct{}
+
+// Add adds a resource to the set.
+func (s Selected) Add(kind, name string) {
+	s[Ref{Kind: kind, Name: name}] = struct{}{}
+}
+
+// Has reports whether a resource is in the set.
+func (s Selected) Has(kind, name string) bool {
+	_, found := s[Ref{Kind: kind, Name: name}]
+
+	return found
+}
+
 // Entry is what to report on a marked resource's status condition.
 type Entry struct {
 	Reason  Reason
@@ -241,9 +257,16 @@ func (t *Tracker) verdict(kind, name string) (metav1.ConditionStatus, Reason, st
 type needsStatusUpdateFunc func(object couchbasev2.UnreconcilableAware) bool
 
 // needsStatusUpdate returns a predicate reporting whether a resource of this kind is
-// missing the verdict this cycle reached.
-func (t *Tracker) needsStatusUpdate(kind string) needsStatusUpdateFunc {
+// missing the verdict this cycle reached, or, if it is not selected, still carries
+// this cluster's condition.
+func (t *Tracker) needsStatusUpdate(kind string, selected Selected) needsStatusUpdateFunc {
 	return func(object couchbasev2.UnreconcilableAware) bool {
+		if !selected.Has(kind, object.GetName()) {
+			_, found := couchbasev2.GetUnreconcilable(object, t.clusterName)
+
+			return found
+		}
+
 		status, reason, detail := t.verdict(kind, object.GetName())
 
 		return !couchbasev2.IsUnreconcilableConditionUpToDate(object, t.clusterName, status, string(reason), detail,
@@ -251,14 +274,19 @@ func (t *Tracker) needsStatusUpdate(kind string) needsStatusUpdateFunc {
 	}
 }
 
-// Flush brings every in-scope resource's Unreconcilable condition into line
-// with the tracker. Marked resources get True and the recorded reason, and
-// anything this cluster has no complaint about gets False. Failures are logged
-// and never returned, because reporting must not break reconciling.
-func (t *Tracker) Flush(ctx context.Context, k8s *client.Client, log logr.Logger) {
+// Flush brings this cluster's Unreconcilable condition on every selected resource
+// into line with the tracker: True and the recorded reason if marked, False
+// otherwise. It removes this cluster's condition from resources it does not
+// select. Failures are logged and never returned, because reporting must not
+// break reconciling.
+func (t *Tracker) Flush(ctx context.Context, k8s *client.Client, log logr.Logger, selected Selected) {
 	for _, kindAdapter := range registry {
-		for _, object := range kindAdapter.list(k8s, t.needsStatusUpdate(kindAdapter.kind)) {
-			t.flushObject(ctx, k8s, log, kindAdapter, object)
+		for _, object := range kindAdapter.list(k8s, t.needsStatusUpdate(kindAdapter.kind, selected)) {
+			if selected.Has(kindAdapter.kind, object.GetName()) {
+				t.flushObject(ctx, k8s, log, kindAdapter, object)
+			} else {
+				t.clearObject(ctx, k8s, log, kindAdapter, object)
+			}
 		}
 	}
 }
@@ -274,6 +302,24 @@ func (t *Tracker) flushObject(ctx context.Context, k8s *client.Client, log logr.
 		return
 	}
 
+	t.writeStatus(ctx, k8s, log, kindAdapter, object)
+}
+
+// clearObject takes this cluster's condition off a resource it does not select.
+func (t *Tracker) clearObject(ctx context.Context, k8s *client.Client, log logr.Logger,
+	kindAdapter adapter, object couchbasev2.UnreconcilableAware,
+) {
+	if !couchbasev2.RemoveClusterCondition(object, couchbasev2.ConditionTypeUnreconcilable, t.clusterName) {
+		return
+	}
+
+	t.writeStatus(ctx, k8s, log, kindAdapter, object)
+}
+
+// writeStatus writes a resource back through its status subresource.
+func (t *Tracker) writeStatus(ctx context.Context, k8s *client.Client, log logr.Logger,
+	kindAdapter adapter, object couchbasev2.UnreconcilableAware,
+) {
 	err := kindAdapter.updateStatus(ctx, k8s, object)
 
 	switch {

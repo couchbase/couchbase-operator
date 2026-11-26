@@ -1,0 +1,124 @@
+# Copyright 2026-Present Couchbase, Inc.
+#
+# Use of this software is governed by the Business Source License included in
+# the file licenses/BSL-Couchbase.txt.  As of the Change Date specified in that
+# file, in accordance with the Business Source License, use of this software
+# will be governed by the Apache License, Version 2.0, included in the file
+# licenses/APL2.txt.
+
+# Two clusters on different server versions sharing a namespace. Each selects its own buckets,
+# groups and restores by a "cluster" label, so a resource meant for one cluster must never be
+# judged against the other. The clusters come first so that they exist when the rest is admitted.
+apiVersion: couchbase.com/v2
+kind: CouchbaseCluster
+metadata:
+  name: cluster-80
+spec:
+  image: couchbase/server:8.0.0
+  security:
+    adminSecret: cb-example-auth
+    rbac:
+      managed: true
+      selector:
+        matchLabels:
+          cluster: cluster-80
+  buckets:
+    managed: true
+    selector:
+      matchLabels:
+        cluster: cluster-80
+  backup:
+    managed: true
+    image: couchbase/operator-backup:1.7.0
+    selector:
+      matchLabels:
+        cluster: cluster-80
+  servers:
+    - size: 1
+      name: all_services
+      services:
+        - data
+        - index
+        - query
+  cluster:
+    dataServiceMemoryQuota: 4048Mi
+status:
+  currentVersion: 8.0.0
+  size: 1
+---
+apiVersion: couchbase.com/v2
+kind: CouchbaseCluster
+metadata:
+  name: cluster-85
+spec:
+  image: couchbase/server:8.5.0
+  security:
+    adminSecret: cb-example-auth
+    rbac:
+      managed: true
+      selector:
+        matchLabels:
+          cluster: cluster-85
+  buckets:
+    managed: true
+    selector:
+      matchLabels:
+        cluster: cluster-85
+  backup:
+    managed: true
+    image: couchbase/operator-backup:1.7.0
+    selector:
+      matchLabels:
+        cluster: cluster-85
+  servers:
+    - size: 1
+      name: all_services
+      services:
+        - data
+        - index
+        - query
+  cluster:
+    dataServiceMemoryQuota: 4048Mi
+status:
+  currentVersion: 8.5.0
+  size: 1
+---
+apiVersion: couchbase.com/v2
+kind: CouchbaseBucket
+metadata:
+  name: bucket-85
+  labels:
+    cluster: cluster-85
+spec:
+  memoryQuota: 100Mi
+  storageBackend: magma
+---
+apiVersion: couchbase.com/v2
+kind: CouchbaseGroup
+metadata:
+  name: group-80
+  labels:
+    cluster: cluster-80
+spec:
+  roles:
+   - name: admin
+---
+apiVersion: couchbase.com/v2
+kind: CouchbaseGroup
+metadata:
+  name: group-85
+  labels:
+    cluster: cluster-85
+spec:
+  roles:
+   - name: admin
+---
+apiVersion: couchbase.com/v2
+kind: CouchbaseBackupRestore
+metadata:
+  name: restore-85
+  labels:
+    cluster: cluster-85
+spec:
+  backup: backup0
+  repo: cb-example-2020-01-21T11_08_04

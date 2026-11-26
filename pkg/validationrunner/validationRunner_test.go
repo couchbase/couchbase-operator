@@ -14,8 +14,10 @@ import (
 	"slices"
 	"testing"
 
+	couchbasev2 "github.com/couchbase/couchbase-operator/pkg/apis/couchbase/v2"
 	"github.com/couchbase/couchbase-operator/pkg/cluster"
 	validationv2 "github.com/couchbase/couchbase-operator/pkg/validator/v2"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // allocation is a terser spelling of cluster.BucketMemoryAllocation for the table
@@ -191,6 +193,74 @@ func TestBucketsOverThrottleCapacity(t *testing.T) {
 
 			if !slices.Equal(got, want) {
 				t.Errorf("held = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestSelectedBy checks that a cluster only validates the buckets it reconciles. Buckets are
+// listed namespace wide, and judging another cluster's bucket against this one reports errors for
+// a resource it never touches, for instance a field this cluster's server version cannot use.
+func TestSelectedBy(t *testing.T) {
+	bucket := func(name string, labels map[string]string) *couchbasev2.CouchbaseBucket {
+		return &couchbasev2.CouchbaseBucket{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}
+	}
+
+	buckets := []*couchbasev2.CouchbaseBucket{
+		bucket("cb80-bench", map[string]string{"bench": "cb80"}),
+		bucket("cb85-bench", map[string]string{"bench": "cb85"}),
+		bucket("no-labels", nil),
+	}
+
+	testcases := []struct {
+		name     string
+		selector *couchbasev2.ObjectSelector
+		selected []string
+	}{
+		{
+			name:     "no selector picks every bucket",
+			selected: []string{"cb80-bench", "cb85-bench", "no-labels"},
+		},
+		{
+			name:     "a label selector picks only the matching buckets",
+			selector: &couchbasev2.ObjectSelector{MatchLabels: map[string]string{"bench": "cb80"}},
+			selected: []string{"cb80-bench"},
+		},
+		{
+			name:     "a name selector picks by name",
+			selector: &couchbasev2.ObjectSelector{MatchNames: []string{"no-labels"}},
+			selected: []string{"no-labels"},
+		},
+		{
+			name: "labels and names are a union",
+			selector: &couchbasev2.ObjectSelector{
+				MatchLabels: map[string]string{"bench": "cb85"},
+				MatchNames:  []string{"no-labels"},
+			},
+			selected: []string{"cb85-bench", "no-labels"},
+		},
+		{
+			name:     "a selector nothing matches picks nothing",
+			selector: &couchbasev2.ObjectSelector{MatchLabels: map[string]string{"bench": "none"}},
+			selected: []string{},
+		},
+	}
+
+	for _, testcase := range testcases {
+		t.Run(testcase.name, func(t *testing.T) {
+			selector, err := testcase.selector.AsMatcher()
+			if err != nil {
+				t.Fatalf("unexpected selector error: %v", err)
+			}
+
+			got := []string{}
+
+			for _, selected := range selectedBy(selector, buckets) {
+				got = append(got, selected.Name)
+			}
+
+			if !slices.Equal(got, testcase.selected) {
+				t.Errorf("selected = %v, want %v", got, testcase.selected)
 			}
 		})
 	}

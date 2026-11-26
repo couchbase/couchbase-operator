@@ -151,7 +151,10 @@ func TestFlushIsSilentInSteadyState(t *testing.T) {
 func TestNeedsWriteRejectsSettledResources(t *testing.T) {
 	tracker, _, _ := newTestTracker()
 
-	needsWrite := tracker.needsStatusUpdate(couchbasev2.BucketCRDResourceKind)
+	selected := Selected{}
+	selected.Add(couchbasev2.BucketCRDResourceKind, "fresh")
+
+	needsWrite := tracker.needsStatusUpdate(couchbasev2.BucketCRDResourceKind, selected)
 
 	// Never judged before, so the condition has to be established.
 	fresh := newBucket("fresh")
@@ -468,5 +471,108 @@ func TestUpdateStatusRejectsWrongKind(t *testing.T) {
 
 	if err := bucketAdapter(t).updateStatus(t.Context(), k8s, user); err == nil {
 		t.Error("the bucket adapter accepted a CouchbaseUser")
+	}
+}
+
+// TestNeedsWriteForUnselectedResources checks an unselected resource is only
+// written to remove this cluster's condition.
+func TestNeedsWriteForUnselectedResources(t *testing.T) {
+	tracker, _, _ := newTestTracker()
+
+	needsWrite := tracker.needsStatusUpdate(couchbasev2.BucketCRDResourceKind, Selected{})
+
+	if needsWrite(newBucket("untouched")) {
+		t.Error("an unselected bucket with no entry from this cluster must not be written")
+	}
+
+	others := newBucket("others", metav1.Condition{
+		Type:    couchbasev2.ConditionTypeUnreconcilable,
+		Status:  metav1.ConditionTrue,
+		Reason:  string(ReasonQuotaExceeded),
+		Message: couchbasev2.UnreconcilableMessage("other-cluster", "the other cluster's complaint"),
+	})
+
+	if needsWrite(others) {
+		t.Error("an unselected bucket carrying only another cluster's entry must not be written")
+	}
+
+	// Marks are not reported on unselected resources.
+	tracker.Mark(bucketRef("untouched"), ReasonValidationFailed, "judged by the wrong cluster")
+
+	if needsWrite(newBucket("untouched")) {
+		t.Error("a mark on an unselected bucket must not be reported")
+	}
+
+	stale := newBucket("stale", metav1.Condition{
+		Type:    couchbasev2.ConditionTypeUnreconcilable,
+		Status:  metav1.ConditionFalse,
+		Reason:  string(ReasonValidated),
+		Message: couchbasev2.UnreconcilableMessage(testClusterName, validatedDetail),
+	})
+
+	if !needsWrite(stale) {
+		t.Error("an unselected bucket still carrying this cluster's entry needs it taken away")
+	}
+}
+
+// TestClearObjectRemovesOnlyThisClustersEntry checks clearing an unselected
+// resource removes this cluster's condition and leaves other clusters' alone.
+func TestClearObjectRemovesOnlyThisClustersEntry(t *testing.T) {
+	ownerEntry := metav1.Condition{
+		Type:               couchbasev2.ConditionTypeUnreconcilable,
+		Status:             metav1.ConditionTrue,
+		Reason:             string(ReasonQuotaExceeded),
+		Message:            couchbasev2.UnreconcilableMessage("clustera", "needs a further 3072Mi"),
+		LastTransitionTime: metav1.NewTime(time.Unix(1, 0).UTC()),
+		ObservedGeneration: 3,
+	}
+
+	staleEntry := metav1.Condition{
+		Type:               couchbasev2.ConditionTypeUnreconcilable,
+		Status:             metav1.ConditionFalse,
+		Reason:             string(ReasonValidated),
+		Message:            couchbasev2.UnreconcilableMessage(testClusterName, validatedDetail),
+		LastTransitionTime: metav1.NewTime(time.Unix(1, 0).UTC()),
+		ObservedGeneration: 3,
+	}
+
+	bucket := newBucket("clustera-bucket-1", staleEntry, ownerEntry)
+	tracker, k8s, cbClient := newTestTracker(bucket)
+
+	var statusUpdates int
+
+	countStatusUpdates(cbClient, &statusUpdates)
+
+	tracker.clearObject(t.Context(), k8s, testLog, bucketAdapter(t), bucket)
+
+	if statusUpdates != 1 {
+		t.Fatalf("status updates = %d, want 1", statusUpdates)
+	}
+
+	stored, err := cbClient.CouchbaseV2().CouchbaseBuckets(testNamespace).Get(t.Context(), bucket.Name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("failed to read back the bucket: %v", err)
+	}
+
+	if _, found := couchbasev2.GetUnreconcilable(stored, testClusterName); found {
+		t.Error("this cluster's entry is still on a bucket it does not select")
+	}
+
+	if len(stored.Status.Conditions) != 1 {
+		t.Fatalf("conditions = %+v, want only the owning cluster's entry", stored.Status.Conditions)
+	}
+
+	kept := stored.Status.Conditions[0]
+
+	if kept.Message != ownerEntry.Message || kept.Status != ownerEntry.Status || kept.Reason != ownerEntry.Reason ||
+		kept.ObservedGeneration != ownerEntry.ObservedGeneration || !kept.LastTransitionTime.Equal(&ownerEntry.LastTransitionTime) {
+		t.Errorf("owning cluster's entry = %+v, want it untouched: %+v", kept, ownerEntry)
+	}
+
+	// With nothing left to take away, a second pass writes nothing.
+	tracker.clearObject(t.Context(), k8s, testLog, bucketAdapter(t), stored)
+
+	if statusUpdates != 1 {
+		t.Errorf("status updates = %d after a second pass, want still 1", statusUpdates)
 	}
 }

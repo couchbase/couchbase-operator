@@ -2427,11 +2427,19 @@ func TestValidationContinuousBackupUnsupportedVersion(t *testing.T) {
 		},
 		{
 			name: "TestValidateRestoreContinuousBackupRejectedBefore81",
-			mutations: patchMap{"restore0": jsonpatch.NewPatchSet().
-				Add("/spec/continuousBackup", &couchbasev2.CouchbaseBackupRestoreContinuousBackup{
-					Location:   "/mnt/continuous-backup",
-					RestoreAll: true,
-				})},
+			// Only a cluster that manages backups runs a restore, so only such a cluster is checked.
+			mutations: patchMap{
+				"cluster1": jsonpatch.NewPatchSet().
+					Add("/spec/backup", couchbasev2.Backup{
+						Managed: true,
+						Image:   "couchbase/operator-backup:1.7.0",
+					}),
+				"restore0": jsonpatch.NewPatchSet().
+					Add("/spec/continuousBackup", &couchbasev2.CouchbaseBackupRestoreContinuousBackup{
+						Location:   "/mnt/continuous-backup",
+						RestoreAll: true,
+					}),
+			},
 			shouldFail:     true,
 			expectedErrors: []string{restoreVersionErr},
 		},
@@ -2924,8 +2932,10 @@ func TestValidationRestoreContinuousBackup(t *testing.T) {
 
 		{
 			name: "TestValidateRestoreContinuousBackupWithOldBackupImage",
+			// Only a cluster that manages backups runs a restore, so only such a cluster is checked.
 			mutations: patchMap{
 				"cluster1": jsonpatch.NewPatchSet().
+					Add("/spec/backup/managed", true).
 					Replace("/spec/backup/image", "couchbase/operator-backup:1.6.0"),
 				"restore0": jsonpatch.NewPatchSet().
 					Add("/spec/continuousBackup", &couchbasev2.CouchbaseBackupRestoreContinuousBackup{
@@ -2958,6 +2968,151 @@ func TestValidationRestoreContinuousBackup(t *testing.T) {
 	}
 
 	runValidationTest(t, testDefs, validationContext{operation: operationApply, validationFile: "validation-85.yaml"})
+}
+
+// TestValidationMultipleClusters checks that, in a namespace holding clusters on different server
+// versions, a resource is only judged against the clusters that select it. It uses
+// validation-multi-cluster.yaml, where cluster-80 and cluster-85 each select their own buckets,
+// groups and restores by a "cluster" label.
+func TestValidationMultipleClusters(t *testing.T) {
+	const (
+		restoreVersionErr   = `spec.continuousBackup can only be used with Couchbase Server 8.5.0\+, cluster .*/cluster-80 is older`
+		groupRoleErr        = `role user_admin_local in group group-85 requires Couchbase Server 8.0\+`
+		crossClusterErr     = `enableCrossClusterVersioning requires Couchbase Server version 7.6.0 or later`
+		rebalanceTypeErr    = `spec.dataServiceRebalanceType can only be set for Couchbase Server 8.5.0\+`
+		continuousBackupLoc = "/mnt/continuous-backup"
+	)
+
+	// cluster-80 is given an older version where a check needs one. The cluster is created with
+	// it, so this is not an upgrade or downgrade.
+	olderCluster := func(version string) jsonpatch.PatchSet {
+		return jsonpatch.NewPatchSet().
+			Replace("/spec/image", "couchbase/server:"+version).
+			Replace("/status/currentVersion", version)
+	}
+
+	continuousBackupRestore := func() jsonpatch.PatchSet {
+		return jsonpatch.NewPatchSet().
+			Add("/spec/continuousBackup", &couchbasev2.CouchbaseBackupRestoreContinuousBackup{
+				Location:   continuousBackupLoc,
+				RestoreAll: true,
+			})
+	}
+
+	userAdminGroup := func() jsonpatch.PatchSet {
+		return jsonpatch.NewPatchSet().Replace("/spec/roles/0", couchbasev2.Role{Name: couchbasev2.RoleUserAdminLocal})
+	}
+
+	testDefs := []testDef{
+		{
+			name: "TestValidateMultipleClustersDefault",
+		},
+
+		// CouchbaseBackupRestore with spec.continuousBackup needs Couchbase Server 8.5.0.
+		{
+			name:      "TestValidateMultipleClustersRestoreContinuousBackupIgnoresUnselectingCluster",
+			mutations: patchMap{"restore-85": continuousBackupRestore()},
+		},
+		{
+			name: "TestValidateMultipleClustersRestoreContinuousBackupIgnoresUnmanagedBackups",
+			mutations: patchMap{
+				"cluster-80": jsonpatch.NewPatchSet().
+					Replace("/spec/backup/managed", false).
+					Remove("/spec/backup/selector"),
+				"restore-85": continuousBackupRestore(),
+			},
+		},
+		{
+			name: "TestValidateMultipleClustersRestoreContinuousBackupRejectedByClusterSelectingAll",
+			mutations: patchMap{
+				"cluster-80": jsonpatch.NewPatchSet().Remove("/spec/backup/selector"),
+				"restore-85": continuousBackupRestore(),
+			},
+			shouldFail:     true,
+			expectedErrors: []string{restoreVersionErr},
+		},
+		{
+			name: "TestValidateMultipleClustersRestoreContinuousBackupRejectedByClusterSelectingIt",
+			mutations: patchMap{
+				"cluster-80": jsonpatch.NewPatchSet().Replace("/spec/backup/selector/matchLabels/cluster", "cluster-85"),
+				"restore-85": continuousBackupRestore(),
+			},
+			shouldFail:     true,
+			expectedErrors: []string{restoreVersionErr},
+		},
+
+		// CouchbaseGroup roles such as user_admin_local need Couchbase Server 8.0.0. cluster-80
+		// sorts first, so a check of only the first cluster in the namespace gets this wrong.
+		{
+			name: "TestValidateMultipleClustersGroupRoleIgnoresUnselectingCluster",
+			mutations: patchMap{
+				"cluster-80": olderCluster("7.6.0"),
+				"group-85":   userAdminGroup(),
+			},
+		},
+		{
+			name: "TestValidateMultipleClustersGroupRoleIgnoresUnmanagedRBAC",
+			mutations: patchMap{
+				"cluster-80": olderCluster("7.6.0").
+					Replace("/spec/security/rbac/managed", false).
+					Remove("/spec/security/rbac/selector"),
+				"group-85": userAdminGroup(),
+			},
+		},
+		{
+			name: "TestValidateMultipleClustersGroupRoleRejectedByClusterSelectingAll",
+			mutations: patchMap{
+				"cluster-80": olderCluster("7.6.0").Remove("/spec/security/rbac/selector"),
+				"group-85":   userAdminGroup(),
+			},
+			shouldFail:     true,
+			expectedErrors: []string{groupRoleErr},
+		},
+
+		// CouchbaseBucket spec.enableCrossClusterVersioning needs Couchbase Server 7.6.0.
+		{
+			name: "TestValidateMultipleClustersCrossClusterVersioningIgnoresUnmanagedBuckets",
+			mutations: patchMap{
+				"cluster-80": olderCluster("7.2.0").
+					Replace("/spec/buckets/managed", false).
+					Remove("/spec/buckets/selector"),
+				"bucket-85": jsonpatch.NewPatchSet().Add("/spec/enableCrossClusterVersioning", true),
+			},
+		},
+		{
+			name: "TestValidateMultipleClustersCrossClusterVersioningIgnoresUnselectingCluster",
+			mutations: patchMap{
+				"cluster-80": olderCluster("7.2.0"),
+				"bucket-85":  jsonpatch.NewPatchSet().Add("/spec/enableCrossClusterVersioning", true),
+			},
+		},
+		{
+			name: "TestValidateMultipleClustersCrossClusterVersioningRejectedByClusterSelectingAll",
+			mutations: patchMap{
+				"cluster-80": olderCluster("7.2.0").Remove("/spec/buckets/selector"),
+				"bucket-85":  jsonpatch.NewPatchSet().Add("/spec/enableCrossClusterVersioning", true),
+			},
+			shouldFail:     true,
+			expectedErrors: []string{crossClusterErr},
+		},
+
+		// CouchbaseBucket spec.dataServiceRebalanceType needs Couchbase Server 8.5.0.
+		{
+			name:      "TestValidateMultipleClustersRebalanceTypeIgnoresUnselectingCluster",
+			mutations: patchMap{"bucket-85": jsonpatch.NewPatchSet().Add("/spec/dataServiceRebalanceType", "auto")},
+		},
+		{
+			name: "TestValidateMultipleClustersRebalanceTypeRejectedByClusterSelectingAll",
+			mutations: patchMap{
+				"cluster-80": jsonpatch.NewPatchSet().Remove("/spec/buckets/selector"),
+				"bucket-85":  jsonpatch.NewPatchSet().Add("/spec/dataServiceRebalanceType", "auto"),
+			},
+			shouldFail:     true,
+			expectedErrors: []string{rebalanceTypeErr},
+		},
+	}
+
+	runValidationTest(t, testDefs, validationContext{operation: operationCreate, validationFile: "validation-multi-cluster.yaml"})
 }
 
 func TestCBVersionSpecificPosValidationsCreateCouchbaseClusterSettings(t *testing.T) {

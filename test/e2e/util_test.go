@@ -165,6 +165,7 @@ func registerTests() {
 		framework.NewTestDef(TestValidationCredentialApply).WithTags(TagSuiteValidation, TagSuitePlatform),
 		framework.NewTestDef(TestValidationCredentialCreate).WithTags(TagSuiteValidation, TagSuitePlatform),
 		framework.NewTestDef(TestValidationCredentialsUnsupportedVersion).WithTags(TagSuiteValidation, TagSuitePlatform),
+		framework.NewTestDef(TestValidationMultipleClusters).WithTags(TagSuiteValidation, TagSuitePlatform),
 
 		// Smoke tests.
 		framework.NewTestDef(TestCreateCNG).WithTags(TagSuiteSanity, TagSuitePlatform, TagFeatureCNG),

@@ -574,19 +574,48 @@ func (rv *reconcileValidator) validateBuckets(c *cluster.Cluster) []error {
 
 	cbc := c.GetCouchbaseCluster()
 
-	if err := rv.validateCouchbaseBuckets(rv.k8s.CouchbaseBuckets.List(), cbc); len(err) != 0 {
+	if !cbc.Spec.Buckets.Managed {
+		return nil
+	}
+
+	selector, err := cbc.GetBucketObjectSelector()
+	if err != nil {
+		return []error{err}
+	}
+
+	if err := rv.validateCouchbaseBuckets(selectedBy(selector, rv.k8s.CouchbaseBuckets.List()), cbc); len(err) != 0 {
 		errs = append(errs, err...)
 	}
 
-	if err := rv.validateMemcachedBuckets(rv.k8s.CouchbaseMemcachedBuckets.List(), cbc); len(err) != 0 {
+	if err := rv.validateMemcachedBuckets(selectedBy(selector, rv.k8s.CouchbaseMemcachedBuckets.List()), cbc); len(err) != 0 {
 		errs = append(errs, err...)
 	}
 
-	if err := rv.validateEphemeralBuckets(rv.k8s.CouchbaseEphemeralBuckets.List(), cbc); len(err) != 0 {
+	if err := rv.validateEphemeralBuckets(selectedBy(selector, rv.k8s.CouchbaseEphemeralBuckets.List()), cbc); len(err) != 0 {
 		errs = append(errs, err...)
 	}
 
 	return errs
+}
+
+// selectableObject is the part of a resource that a bucket selector looks at.
+type selectableObject interface {
+	GetName() string
+	GetLabels() map[string]string
+}
+
+// selectedBy returns the objects the selector picks, by the same name and label rules the cluster
+// applies when it gathers buckets to reconcile.
+func selectedBy[T selectableObject](selector *couchbasev2.ObjectSelectorAsSelector, objects []T) []T {
+	selected := make([]T, 0, len(objects))
+
+	for _, object := range objects {
+		if selector.Matches(object.GetName(), object.GetLabels()) {
+			selected = append(selected, object)
+		}
+	}
+
+	return selected
 }
 
 func (rv *reconcileValidator) validateCouchbaseGroupsConstraints() []error {

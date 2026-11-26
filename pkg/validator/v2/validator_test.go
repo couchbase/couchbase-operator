@@ -3530,3 +3530,250 @@ func TestCheckImmutableFieldsAzureKey(t *testing.T) {
 		})
 	}
 }
+
+const relatedClustersNamespace = "default"
+
+type clusterMutation func(*couchbasev2.CouchbaseCluster)
+
+func relatedClustersTestCluster(name, version string, mutations ...clusterMutation) *couchbasev2.CouchbaseCluster {
+	cluster := &couchbasev2.CouchbaseCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: relatedClustersNamespace},
+		Spec:       couchbasev2.ClusterSpec{Image: "couchbase/server:" + version},
+	}
+
+	for _, mutate := range mutations {
+		mutate(cluster)
+	}
+
+	return cluster
+}
+
+func withManagedBackup(image string, selector map[string]string) clusterMutation {
+	return func(cluster *couchbasev2.CouchbaseCluster) {
+		cluster.Spec.Backup = couchbasev2.Backup{Managed: true, Image: image}
+
+		if selector != nil {
+			cluster.Spec.Backup.Selector = &metav1.LabelSelector{MatchLabels: selector}
+		}
+	}
+}
+
+func withManagedRBAC(selector map[string]string) clusterMutation {
+	return func(cluster *couchbasev2.CouchbaseCluster) {
+		cluster.Spec.Security.RBAC = couchbasev2.RBAC{Managed: true}
+
+		if selector != nil {
+			cluster.Spec.Security.RBAC.Selector = &metav1.LabelSelector{MatchLabels: selector}
+		}
+	}
+}
+
+func withManagedBuckets(cluster *couchbasev2.CouchbaseCluster) {
+	cluster.Spec.Buckets.Managed = true
+}
+
+func relatedClustersValidator(clusters ...*couchbasev2.CouchbaseCluster) *types.Validator {
+	objects := make([]runtime.Object, 0, len(clusters))
+
+	for _, cluster := range clusters {
+		objects = append(objects, cluster)
+	}
+
+	return types.New(k8sfake.NewSimpleClientset(), couchbasefake.NewSimpleClientset(objects...), &types.ValidatorOptions{})
+}
+
+func expectVerdict(t *testing.T, err error, expectedErr string) {
+	t.Helper()
+
+	switch {
+	case expectedErr == "" && err != nil:
+		t.Errorf("expected no error, got: %v", err)
+	case expectedErr != "" && err == nil:
+		t.Errorf("expected an error containing %q, got none", expectedErr)
+	case expectedErr != "" && !strings.Contains(err.Error(), expectedErr):
+		t.Errorf("expected an error containing %q, got: %v", expectedErr, err)
+	}
+}
+
+func TestCheckConstraintRestoreContinuousBackupSupportedClusterSelection(t *testing.T) {
+	const (
+		goodImage   = "couchbase/operator-backup:1.7.0"
+		oldImage    = "couchbase/operator-backup:1.6.0"
+		versionErr  = "spec.continuousBackup can only be used with Couchbase Server 8.5.0+, cluster default/cb-bkrs-func is older"
+		targetErr   = "spec.continuousBackup can only be used with Couchbase Server 8.5.0+, cluster default/cb-85 is older"
+		imageErr    = "spec.continuousBackup requires a backup image of 1.7.0 or later"
+		targetLabel = "cb-85"
+	)
+
+	target := func(version string) *couchbasev2.CouchbaseCluster {
+		return relatedClustersTestCluster("cb-85", version, withManagedBackup(goodImage, map[string]string{"cluster": targetLabel}))
+	}
+
+	testcases := []struct {
+		name        string
+		clusters    []*couchbasev2.CouchbaseCluster
+		expectedErr string
+	}{
+		{
+			name: "an older cluster whose selector does not pick the restore is ignored",
+			clusters: []*couchbasev2.CouchbaseCluster{
+				target("8.5.0"),
+				relatedClustersTestCluster("cb-bkrs-func", "8.0.2", withManagedBackup(goodImage, map[string]string{"cluster": "cb-bkrs-func"})),
+			},
+		},
+		{
+			name: "an older cluster that does not manage backups is ignored",
+			clusters: []*couchbasev2.CouchbaseCluster{
+				target("8.5.0"),
+				relatedClustersTestCluster("cb-bkrs-func", "8.0.2"),
+			},
+		},
+		{
+			name: "an older cluster with no backup selector picks every restore, so it still rejects",
+			clusters: []*couchbasev2.CouchbaseCluster{
+				target("8.5.0"),
+				relatedClustersTestCluster("cb-bkrs-func", "8.0.2", withManagedBackup(goodImage, nil)),
+			},
+			expectedErr: versionErr,
+		},
+		{
+			name: "an older cluster whose selector picks the restore still rejects",
+			clusters: []*couchbasev2.CouchbaseCluster{
+				target("8.5.0"),
+				relatedClustersTestCluster("cb-bkrs-func", "8.0.2", withManagedBackup(goodImage, map[string]string{"cluster": targetLabel})),
+			},
+			expectedErr: versionErr,
+		},
+		{
+			name:        "the cluster that runs the restore is still checked",
+			clusters:    []*couchbasev2.CouchbaseCluster{target("8.0.2")},
+			expectedErr: targetErr,
+		},
+		{
+			name: "an old backup image on a cluster that does not run the restore is ignored",
+			clusters: []*couchbasev2.CouchbaseCluster{
+				target("8.5.0"),
+				relatedClustersTestCluster("other", "8.5.0", withManagedBackup(oldImage, map[string]string{"cluster": "other"})),
+			},
+		},
+		{
+			name: "an old backup image on the cluster that runs the restore is rejected",
+			clusters: []*couchbasev2.CouchbaseCluster{
+				relatedClustersTestCluster("cb-85", "8.5.0", withManagedBackup(oldImage, map[string]string{"cluster": targetLabel})),
+			},
+			expectedErr: imageErr,
+		},
+	}
+
+	for _, testcase := range testcases {
+		t.Run(testcase.name, func(t *testing.T) {
+			restore := &couchbasev2.CouchbaseBackupRestore{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "contbk-pitr",
+					Namespace: relatedClustersNamespace,
+					Labels:    map[string]string{"cluster": targetLabel},
+				},
+				Spec: couchbasev2.CouchbaseBackupRestoreSpec{
+					ContinuousBackup: &couchbasev2.CouchbaseBackupRestoreContinuousBackup{
+						Location:   "s3://cao-contbk/continuous",
+						RestoreAll: true,
+					},
+				},
+			}
+
+			err := checkConstraintRestoreContinuousBackupSupported(relatedClustersValidator(testcase.clusters...), restore)
+			expectVerdict(t, err, testcase.expectedErr)
+		})
+	}
+}
+
+func TestCheckCouchbaseGroupRBACConstraintsClusterSelection(t *testing.T) {
+	const roleErr = "role user_admin_local in group admins requires Couchbase Server 8.0+"
+
+	// The older cluster sorts first, so a check that only looks at the first cluster in the
+	// namespace would get these wrong.
+	older := func(selector map[string]string) *couchbasev2.CouchbaseCluster {
+		return relatedClustersTestCluster("a-older", "7.6.0", withManagedRBAC(selector))
+	}
+
+	newer := relatedClustersTestCluster("b-newer", "8.0.0", withManagedRBAC(map[string]string{"cluster": "b-newer"}))
+
+	testcases := []struct {
+		name        string
+		groupLabels map[string]string
+		clusters    []*couchbasev2.CouchbaseCluster
+		expectedErr string
+	}{
+		{
+			name:        "a group for the newer cluster is not checked against the older one",
+			groupLabels: map[string]string{"cluster": "b-newer"},
+			clusters:    []*couchbasev2.CouchbaseCluster{older(map[string]string{"cluster": "a-older"}), newer},
+		},
+		{
+			name:        "a group for the older cluster is checked against it",
+			groupLabels: map[string]string{"cluster": "a-older"},
+			clusters:    []*couchbasev2.CouchbaseCluster{older(map[string]string{"cluster": "a-older"}), newer},
+			expectedErr: roleErr,
+		},
+		{
+			name:        "an older cluster that does not manage RBAC is ignored",
+			groupLabels: map[string]string{"cluster": "b-newer"},
+			clusters:    []*couchbasev2.CouchbaseCluster{relatedClustersTestCluster("a-older", "7.6.0"), newer},
+		},
+		{
+			name:        "an older cluster with no RBAC selector picks every group, so it still rejects",
+			groupLabels: map[string]string{"cluster": "b-newer"},
+			clusters:    []*couchbasev2.CouchbaseCluster{older(nil), newer},
+			expectedErr: roleErr,
+		},
+	}
+
+	for _, testcase := range testcases {
+		t.Run(testcase.name, func(t *testing.T) {
+			group := &couchbasev2.CouchbaseGroup{
+				ObjectMeta: metav1.ObjectMeta{Name: "admins", Namespace: relatedClustersNamespace, Labels: testcase.groupLabels},
+				Spec: couchbasev2.CouchbaseGroupSpec{
+					Roles: []couchbasev2.Role{{Name: couchbasev2.RoleUserAdminLocal}},
+				},
+			}
+
+			err := checkCouchbaseGroupRBACConstraints(relatedClustersValidator(testcase.clusters...), group)
+			expectVerdict(t, err, testcase.expectedErr)
+		})
+	}
+}
+
+func TestCheckCrossClusterVersioningClusterSelection(t *testing.T) {
+	const versionErr = "enableCrossClusterVersioning requires Couchbase Server version 7.6.0 or later"
+
+	enabled := true
+
+	testcases := []struct {
+		name        string
+		clusters    []*couchbasev2.CouchbaseCluster
+		expectedErr string
+	}{
+		{
+			name: "an older cluster that does not manage buckets is ignored",
+			clusters: []*couchbasev2.CouchbaseCluster{
+				relatedClustersTestCluster("older", "7.2.0"),
+				relatedClustersTestCluster("newer", "7.6.0", withManagedBuckets),
+			},
+		},
+		{
+			name: "an older cluster that manages buckets still rejects",
+			clusters: []*couchbasev2.CouchbaseCluster{
+				relatedClustersTestCluster("older", "7.2.0", withManagedBuckets),
+				relatedClustersTestCluster("newer", "7.6.0", withManagedBuckets),
+			},
+			expectedErr: versionErr,
+		},
+	}
+
+	for _, testcase := range testcases {
+		t.Run(testcase.name, func(t *testing.T) {
+			err := checkCrossClusterVersioning(relatedClustersValidator(testcase.clusters...), "bucket", relatedClustersNamespace, nil, &enabled)
+			expectVerdict(t, err, testcase.expectedErr)
+		})
+	}
+}

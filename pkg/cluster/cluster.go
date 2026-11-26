@@ -203,10 +203,17 @@ type Cluster struct {
 }
 
 // FlushUnreconcilable writes the tracker's judgements onto the status
-// conditions of the resources they concern. Failures are logged rather than
-// returned, because reporting is never allowed to break reconciling.
+// conditions of the resources this cluster reconciles. Failures are logged rather
+// than returned, because reporting is never allowed to break reconciling.
 func (c *Cluster) FlushUnreconcilable(ctx context.Context) {
-	c.unreconcilable.Flush(ctx, c.k8s, c.log)
+	selected, err := c.unreconcilableSelection()
+	if err != nil {
+		c.log.Error(err, "Failed to select dependent resources, Unreconcilable conditions not updated", "cluster", c.namespacedName())
+
+		return
+	}
+
+	c.unreconcilable.Flush(ctx, c.k8s, c.log, selected)
 }
 
 // Unreconcilable returns the cluster's unreconcilable-resource tracker, the one

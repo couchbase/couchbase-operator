@@ -3091,6 +3091,11 @@ func checkCrossClusterVersioning(v *types.Validator, name, namespace string, buc
 	}
 
 	for _, cluster := range clusters.Items {
+		// A cluster that does not manage buckets never creates this one, whatever its version.
+		if !cluster.Spec.Buckets.Managed {
+			continue
+		}
+
 		bucketSelector := cluster.Spec.Buckets.Selector
 		clusterBucketSelector, err := bucketSelector.AsMatcher()
 		if err != nil {
@@ -4889,14 +4894,12 @@ func checkConstraintRestoreContinuousBackupSupported(v *types.Validator, restore
 		return nil
 	}
 
-	clusters, err := v.Abstraction.GetCouchbaseClusters(restore.Namespace)
+	clusters, err := getBackupRestoreRelatedClusters(v, restore)
 	if err != nil {
 		return err
 	}
 
-	for i := range clusters.Items {
-		cluster := &clusters.Items[i]
-
+	for _, cluster := range clusters {
 		atLeast85, err := cluster.IsAtLeastVersion(continuousBackupMinimumServerVersion)
 		if err != nil {
 			// A version we cannot read is not a version we can reject on.
@@ -8097,13 +8100,15 @@ func checkClusterRBACConstraints(v *types.Validator, cluster *couchbasev2.Couchb
 
 // checkCouchbaseGroupRBACConstraints checks RBAC settings constraints, such as supported cluster versions, for a CouchbaseGroup. Every CouchbaseCluster which will reconcile the group will be checked.
 func checkCouchbaseGroupRBACConstraints(v *types.Validator, group *couchbasev2.CouchbaseGroup) error {
-	allClusters, err := v.Abstraction.GetCouchbaseClusters(group.Namespace)
+	clusters, err := getGroupRelatedClusters(v, group)
 	if err != nil {
 		return err
 	}
 
-	for _, c := range allClusters.Items {
-		return checkClusterGroupRBACConstraints(v, &c, group)
+	for _, cluster := range clusters {
+		if err := checkClusterGroupRBACConstraints(v, cluster, group); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -9151,6 +9156,73 @@ func getUserRelatedClusters(v *types.Validator, user *couchbasev2.CouchbaseUser)
 		}
 
 		relatedClusters = append(relatedClusters, &cluster)
+	}
+
+	return relatedClusters, nil
+}
+
+// getGroupRelatedClusters returns the clusters that will reconcile a CouchbaseGroup: those that
+// manage RBAC and whose spec.security.rbac.selector, if set, matches the group's labels.
+func getGroupRelatedClusters(v *types.Validator, group *couchbasev2.CouchbaseGroup) ([]*couchbasev2.CouchbaseCluster, error) {
+	clusters, err := v.Abstraction.GetCouchbaseClusters(group.Namespace)
+	if err != nil {
+		return nil, err
+	}
+
+	relatedClusters := []*couchbasev2.CouchbaseCluster{}
+
+	for i := range clusters.Items {
+		cluster := &clusters.Items[i]
+
+		if !cluster.Spec.Security.RBAC.Managed {
+			continue
+		}
+
+		selector := labels.Everything()
+
+		if cluster.Spec.Security.RBAC.Selector != nil {
+			if selector, err = metav1.LabelSelectorAsSelector(cluster.Spec.Security.RBAC.Selector); err != nil {
+				return nil, err
+			}
+		}
+
+		if selector.Matches(labels.Set(group.Labels)) {
+			relatedClusters = append(relatedClusters, cluster)
+		}
+	}
+
+	return relatedClusters, nil
+}
+
+// getBackupRestoreRelatedClusters returns the clusters that will run a CouchbaseBackupRestore,
+// using the same rules as the operator: the cluster manages backups, and its
+// spec.backup.selector, if set, matches the restore's labels.
+func getBackupRestoreRelatedClusters(v *types.Validator, restore *couchbasev2.CouchbaseBackupRestore) ([]*couchbasev2.CouchbaseCluster, error) {
+	clusters, err := v.Abstraction.GetCouchbaseClusters(restore.Namespace)
+	if err != nil {
+		return nil, err
+	}
+
+	relatedClusters := []*couchbasev2.CouchbaseCluster{}
+
+	for i := range clusters.Items {
+		cluster := &clusters.Items[i]
+
+		if !cluster.Spec.Backup.Managed {
+			continue
+		}
+
+		selector := labels.Everything()
+
+		if cluster.Spec.Backup.Selector != nil {
+			if selector, err = metav1.LabelSelectorAsSelector(cluster.Spec.Backup.Selector); err != nil {
+				return nil, err
+			}
+		}
+
+		if selector.Matches(labels.Set(restore.Labels)) {
+			relatedClusters = append(relatedClusters, cluster)
+		}
 	}
 
 	return relatedClusters, nil
