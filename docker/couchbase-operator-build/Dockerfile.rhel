@@ -8,6 +8,13 @@
 
 # This must be kept in lockstep with any non-static images due to library
 # dependencies.
+ARG GO_VERSION=1.22.1
+
+# Copy the Go toolchain from the official image rather than extracting the
+# tarball with tar: under QEMU emulation (arm64 on amd64 hosts) UBI8's tar
+# fails with "Cannot mkdir: Invalid argument" on every file.
+FROM golang:${GO_VERSION} AS go
+
 FROM docker.io/redhat/ubi8-minimal AS build
 
 RUN microdnf update \
@@ -23,9 +30,7 @@ RUN microdnf update \
  && microdnf clean all
 ENV PATH="/opt/rh/gcc-toolset-13/root/usr/bin:${PATH}"
 
-ARG TARGETARCH
-ARG GO_VERSION=1.22.1
-RUN curl -s https://dl.google.com/go/go${GO_VERSION}.linux-${TARGETARCH}.tar.gz | tar xz
+COPY --from=go /usr/local/go /go
 ENV PATH="/go/bin:${PATH}"
 
 # Create the working directory to build in.

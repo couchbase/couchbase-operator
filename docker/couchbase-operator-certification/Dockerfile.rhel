@@ -11,6 +11,13 @@
 # Pinned by tag and digest to avoid supply chain attacks. Override at build
 # time with --build-arg BASE_IMAGE=... if a different base is needed.
 ARG BASE_IMAGE=docker.io/redhat/ubi8-minimal:8.10-1781701121@sha256:12b7acca2baea46b0c9322b57ef1b6cb2bf35b6be0384f690feea75af9bcf77c
+ARG GO_VERSION=1.22.1
+
+# Copy the Go toolchain from the official image rather than extracting the
+# tarball with tar: under QEMU emulation (arm64 on amd64 hosts) UBI8's tar
+# fails with "Cannot mkdir: Invalid argument" on every file.
+FROM golang:${GO_VERSION} AS go
+
 FROM ${BASE_IMAGE}
 
 # ubi-minimal updates frequently and has very few packages installed,
@@ -25,8 +32,8 @@ RUN microdnf update \
  && microdnf clean all
 
 ARG TARGETARCH
-ARG GO_VERSION=1.22.1
-RUN curl -s https://dl.google.com/go/go$GO_VERSION.linux-${TARGETARCH}.tar.gz | tar xz
+ARG GO_VERSION
+COPY --from=go /usr/local/go /go
 
 ARG TARGET=openshift-linux-${TARGETARCH}
 
