@@ -14,12 +14,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 
 	couchbasev2 "github.com/couchbase/couchbase-operator/pkg/apis/couchbase/v2"
+	"github.com/couchbase/couchbase-operator/pkg/cluster/persistence"
+	"github.com/couchbase/couchbase-operator/pkg/metrics"
 	"github.com/couchbase/couchbase-operator/pkg/util/couchbaseutil"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 var replicationSpec = couchbasev2.CouchbaseReplicationSpec{
@@ -527,6 +531,7 @@ func TestXDCRRemoteClusterUpdates(t *testing.T) {
 		{name: "username only changed", requested: with(current, func(r *couchbaseutil.RemoteCluster) { r.Username = "xdcr_user2" }), wantRotate: true},
 		{name: "hostname and credentials changed", requested: newCredsAndHost, wantRotate: true},
 		{name: "hostname only changed", requested: with(current, func(r *couchbaseutil.RemoteCluster) { r.Hostname = "couchbases://cb-west-2.example.com" }), wantUpdate: true},
+		{name: "network only changed", requested: with(current, func(r *couchbaseutil.RemoteCluster) { r.Network = "default" }), wantUpdate: true},
 		{name: "CA only changed", requested: with(current, func(r *couchbaseutil.RemoteCluster) { r.CA = "new-ca" }), wantUpdate: true},
 		{name: "credentials changed, below 8.5", requested: newCreds, below85: true, wantUpdate: true},
 		{name: "client certificate changed", current: &mutualTLS, requested: newCert, wantRotate: true},
@@ -629,5 +634,69 @@ func TestXDCRRemoteClusterDeletionsNotOperatorManaged(t *testing.T) {
 	deletes := remoteClusterDeletions(current, requested)
 	if len(deletes) != 1 || deletes[0].Name != "remote" {
 		t.Fatalf("expected only remote to be deleted, got %v", deletes)
+	}
+}
+
+// urlMember is a member reached at a fixed URL.
+type urlMember struct {
+	couchbaseutil.Member
+	url string
+}
+
+func (m urlMember) GetHostURL() string {
+	return m.url
+}
+
+// TestListRemoteClustersNetwork checks the saved network is only used while any node is too old
+// to return the real one.
+func TestListRemoteClustersNetwork(t *testing.T) {
+	metrics.InitMetrics()
+
+	testcases := []struct {
+		name     string
+		versions []string
+		returned string
+		expected string
+	}{
+		{name: "7.2.0 doesn't return it", versions: []string{"7.2.0"}, expected: "external"},
+		{name: "mixed, answered by the old node", versions: []string{"7.2.0", "7.6.0"}, expected: "external"},
+		{name: "7.2.1 changed on the server", versions: []string{"7.2.1"}, returned: `,"network_type":"default"`, expected: "default"},
+		{name: "7.2.1 cleared on the server", versions: []string{"7.2.1"}, returned: `,"network_type":""`},
+		{name: "7.2.1 unchanged", versions: []string{"7.2.1"}, returned: `,"network_type":"external"`, expected: "external"},
+	}
+
+	for _, testcase := range testcases {
+		t.Run(testcase.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `[{"name":"remote","hostname":"10.0.0.1:8091"%s}]`, testcase.returned)
+			}))
+			defer server.Close()
+
+			members := couchbaseutil.MemberSet{}
+
+			for i, version := range testcase.versions {
+				name := fmt.Sprintf("cb-%04d", i)
+				members[name] = urlMember{Member: couchbaseutil.NewMember("default", "cb", name, version, "all", false, ""), url: server.URL}
+			}
+
+			c := &Cluster{
+				cluster:         &couchbasev2.CouchbaseCluster{},
+				api:             couchbaseutil.New(t.Context(), "cb", "user", "password", logf.Log),
+				members:         members,
+				callableMembers: members,
+				state:           fakeSavedState{persistence.GetPersistentKindXDCR("remote", persistence.XDCRNetwork): "external"},
+				log:             logf.Log,
+			}
+
+			clusters, err := c.listRemoteClusters()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if len(clusters) != 1 || clusters[0].Network != testcase.expected {
+				t.Errorf("expected network %q, got %v", testcase.expected, clusters)
+			}
+		})
 	}
 }

@@ -12,6 +12,7 @@ package e2e
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -1087,6 +1088,72 @@ func TestXDCRRotatePassword(t *testing.T) {
 
 	ValidateEvents(t, kubernetes1, sourceCluster, expectedEvents1)
 	ValidateEvents(t, kubernetes2, targetCluster, expectedEvents2)
+}
+
+// TestXDCRUpdateNetwork changes only the network of a remote cluster and checks XDCR picks it up,
+// then clears it on the server and checks the operator puts it back.
+func TestXDCRUpdateNetwork(t *testing.T) {
+	kubernetes1, kubernetes2, cleanup := framework.Global.SetupTestRemote(t)
+	defer cleanup()
+
+	// A GET only returns network_type from 7.2.1.
+	framework.Requires(t, kubernetes1).CouchbaseBucket().AtLeastVersion("7.2.1").IstioDisabled()
+
+	clusterSize := 1
+
+	bucket := mustCreateXDCRBuckets(t, kubernetes1, kubernetes2)
+	sourceCluster := clusterOptions().WithEphemeralTopology(clusterSize).WithGenericNetworking().MustCreate(t, kubernetes1)
+	targetCluster := clusterOptions().WithEphemeralTopology(clusterSize).WithGenericNetworking().MustCreate(t, kubernetes2)
+	e2eutil.MustWaitUntilBucketExists(t, kubernetes1, sourceCluster, bucket, time.Minute)
+	e2eutil.MustWaitUntilBucketExists(t, kubernetes2, targetCluster, bucket, time.Minute)
+
+	replication := e2espec.GetReplication(bucket.GetName(), bucket.GetName())
+	e2eutil.MustEstablishXDCRReplicationGeneric(t, kubernetes1, kubernetes2, sourceCluster, targetCluster, replication)
+
+	numOfDocs := framework.Global.DocsCount
+	replicated := 0
+
+	mustReplicate := func() {
+		replicated += numOfDocs
+		e2eutil.NewDocumentSet(bucket.GetName(), numOfDocs).MustCreate(t, kubernetes1, sourceCluster)
+		e2eutil.MustVerifyDocCountInBucket(t, kubernetes2, targetCluster, bucket.GetName(), replicated, 10*time.Minute)
+	}
+
+	// The generic hostname asks for the external network; drop it, then ask again.
+	hostname := sourceCluster.Spec.XDCR.RemoteClusters[0].Hostname
+	external, _, _ := strings.Cut(hostname, "?")
+
+	for _, network := range []string{"", "external"} {
+		host := external
+		if network != "" {
+			host += "?network=" + network
+		}
+
+		sourceCluster = e2eutil.MustPatchCluster(t, kubernetes1, sourceCluster, jsonpatch.NewPatchSet().Replace("/spec/xdcr/remoteClusters/0/hostname", host), time.Minute)
+		e2eutil.MustWaitForRemoteCluster(t, kubernetes1, sourceCluster, func(r couchbaseutil.RemoteCluster) bool { return r.Network == network }, 5*time.Minute)
+
+		mustReplicate()
+	}
+
+	isExternal := func(r couchbaseutil.RemoteCluster) bool { return r.Network == "external" }
+
+	ref := e2eutil.MustWaitForRemoteCluster(t, kubernetes1, sourceCluster, isExternal, time.Minute)
+	ref.Network = ""
+	e2eutil.MustSaveRemoteCluster(t, kubernetes1, sourceCluster, ref, string(kubernetes2.DefaultSecret.Data["password"]))
+	e2eutil.MustWaitForRemoteCluster(t, kubernetes1, sourceCluster, isExternal, 5*time.Minute)
+
+	mustReplicate()
+
+	expectedEvents := []eventschema.Validatable{
+		eventschema.Event{Reason: k8sutil.EventReasonServiceCreated},
+		e2eutil.ClusterCreateSequenceWithExposedFeatures(clusterSize, couchbasev2.FeatureXDCR),
+		eventschema.Optional{Validator: eventschema.Event{Reason: k8sutil.EventReasonBucketCreated}},
+		eventschema.Event{Reason: k8sutil.EventReasonRemoteClusterAdded},
+		eventschema.Event{Reason: k8sutil.EventReasonReplicationAdded},
+		eventschema.Repeat{Times: 3, Validator: eventschema.Event{Reason: k8sutil.EventReasonRemoteClusterUpdated}},
+	}
+
+	ValidateEvents(t, kubernetes1, sourceCluster, expectedEvents)
 }
 
 // TestXDCRStagePasswordRotation rotates a password: applied if accepted, else staged, staged

@@ -125,6 +125,9 @@ const (
 	// it and breaks the read/modify/write contract.
 	XDCRHostname PersistentKindXDCR = "hostname"
 
+	// XDCRNetwork records the requested network: a GET only returns network_type from 7.2.1.
+	XDCRNetwork PersistentKindXDCR = "network"
+
 	// XDCRPassword records the password in use, so it pairs with the username a HTTP GET
 	// returns.  Written whenever a create or update applies credentials.
 	XDCRPassword PersistentKindXDCR = "password"

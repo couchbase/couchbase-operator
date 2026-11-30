@@ -325,6 +325,7 @@ func registerTests() {
 		framework.NewTestDef(TestXDCRSourceNodeAdd).WithTags(TagSuiteP0, TagSuitePlatform, TagFeatureXDCR),
 		framework.NewTestDef(TestXDCRRotatePassword).WithTags(TagSuiteP0, TagFeatureXDCR),
 		framework.NewTestDef(TestXDCRStagePasswordRotation).WithTags(TagSuiteP0, TagFeatureXDCR),
+		framework.NewTestDef(TestXDCRUpdateNetwork).WithTags(TagSuiteP1, TagFeatureXDCR),
 		framework.NewTestDef(TestXDCRStageClientCertificateRotation).WithTags(TagSuiteP0, TagFeatureTLS, TagFeatureXDCR),
 		framework.NewTestDef(TestXDCRStageCredentialRotationTLS).WithTags(TagSuiteP0, TagSuitePlatform, TagFeatureTLS, TagFeatureXDCR),
 		framework.NewTestDef(TestXDCRStageCredentialRotationThenUpdate).WithTags(TagSuiteP0, TagSuitePlatform, TagFeatureTLS, TagFeatureXDCR),

@@ -477,12 +477,26 @@ func (c *Cluster) listRemoteClusters() (couchbaseutil.RemoteClusters, error) {
 		return nil, err
 	}
 
+	if len(remoteClusters) == 0 {
+		return remoteClusters, nil
+	}
+
+	// Servers return the network from 7.2.1. Any node may answer, so all of them must, or an older
+	// one would look like the network had been cleared.
+	returnsNetwork := c.SupportsMaintenanceVersionFeatures("7.2.1")
+
 	for i := range remoteClusters {
 		cluster := &remoteClusters[i]
 
 		// Load up the configuration that changes... OMG!!
 		if err := c.getOptionalPersistentXDCRData(cluster, persistence.XDCRHostname, &cluster.Hostname); err != nil {
 			return nil, err
+		}
+
+		if !returnsNetwork {
+			if err := c.getOptionalPersistentXDCRData(cluster, persistence.XDCRNetwork, &cluster.Network); err != nil {
+				return nil, err
+			}
 		}
 
 		// Load up configuration that is written to the API but not returned.  XDCRPassword is
@@ -520,6 +534,7 @@ func (c *Cluster) updateXDCRPersistentState(cluster *couchbaseutil.RemoteCluster
 	// Upsert: Insert silently skips while the cache still holds the keys just deleted.
 	values := map[persistence.PersistentKindXDCR]string{
 		persistence.XDCRHostname:  cluster.Hostname,
+		persistence.XDCRNetwork:   cluster.Network,
 		persistence.XDCRPassword:  cluster.Password,
 		persistence.XDCRClientKey: cluster.Key,
 	}
@@ -564,11 +579,6 @@ Next:
 			if req.Name != cur.Name {
 				continue
 			}
-
-			// XDCR doesn't return the network mode, and that's a bug on their side
-			// so I'm not persisting it and worrying about it.  Just perform a hack
-			// here.
-			req.Network = cur.Network
 
 			// Server-only state, never a difference.
 			req.Stage = cur.Stage
