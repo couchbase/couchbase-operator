@@ -21,6 +21,7 @@ import (
 	couchbasev2 "github.com/couchbase/couchbase-operator/pkg/apis/couchbase/v2"
 	"github.com/couchbase/couchbase-operator/pkg/util/constants"
 	"github.com/couchbase/couchbase-operator/pkg/util/couchbaseutil"
+	"github.com/couchbase/couchbase-operator/pkg/util/earutil"
 	"github.com/couchbase/couchbase-operator/pkg/util/eventschema"
 	"github.com/couchbase/couchbase-operator/pkg/util/jsonpatch"
 	"github.com/couchbase/couchbase-operator/pkg/util/k8sutil"
@@ -1539,4 +1540,179 @@ func TestEncryptionKeyTestFailureRejected(t *testing.T) {
 	}
 
 	e2eutil.MustWaitForClusterConditionsRemoved(t, kubernetes, cluster, 2*time.Minute, couchbasev2.ClusterConditionEncryptionKeyTestFailed)
+}
+
+func mustCreateMasterPasswordSecret(t *testing.T, k8s *types.Cluster, password string) *corev1.Secret {
+	return e2eutil.MustCreateSecret(t, k8s, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "master-password"},
+		Data:       map[string][]byte{"password": []byte(password)},
+	})
+}
+
+// TestMasterPasswordSetAndRemove turns the master password on for every node, then off again.
+func TestMasterPasswordSetAndRemove(t *testing.T) {
+	f := framework.Global
+
+	kubernetes, cleanup := f.SetupTest(t)
+	defer cleanup()
+
+	framework.Requires(t, kubernetes).AtLeastVersion("8.0.0")
+
+	clusterSize := 3
+
+	secret := mustCreateMasterPasswordSecret(t, kubernetes, "password")
+
+	cluster := clusterOptions().WithEphemeralTopology(clusterSize).Generate(kubernetes)
+	cluster.Spec.Security.EncryptionAtRest = &couchbasev2.EncryptionAtRestSpec{
+		Managed:              true,
+		MasterPasswordSecret: secret.Name,
+	}
+
+	cluster = e2eutil.MustNewClusterFromSpec(t, kubernetes, cluster)
+
+	for i := 0; i < clusterSize; i++ {
+		e2eutil.MustWaitForMasterPasswordSource(t, kubernetes, cluster, i, couchbaseutil.MasterPasswordSourceScript, 5*time.Minute)
+	}
+
+	cluster = e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().Remove("/spec/security/encryptionAtRest/masterPasswordSecret"), time.Minute)
+
+	for i := 0; i < clusterSize; i++ {
+		name := couchbaseutil.CreateMemberName(cluster.Name, i)
+		e2eutil.MustObserveClusterEvent(t, kubernetes, cluster, k8sutil.MasterPasswordRemovedEvent(name, cluster), 5*time.Minute)
+		e2eutil.MustWaitForMasterPasswordSource(t, kubernetes, cluster, i, couchbaseutil.MasterPasswordSourceEnv, time.Minute)
+	}
+}
+
+// TestMasterPasswordChange changes the master password, then restarts a node on its own
+// volume to check it comes back with the new password.
+func TestMasterPasswordChange(t *testing.T) {
+	f := framework.Global
+
+	kubernetes, cleanup := f.SetupTest(t)
+	defer cleanup()
+
+	framework.Requires(t, kubernetes).AtLeastVersion("8.0.0")
+
+	clusterSize := 3
+
+	secret := mustCreateMasterPasswordSecret(t, kubernetes, "password")
+
+	cluster := clusterOptions().WithPersistentTopology(clusterSize).Generate(kubernetes)
+	cluster.Spec.Security.EncryptionAtRest = &couchbasev2.EncryptionAtRestSpec{
+		Managed:              true,
+		MasterPasswordSecret: secret.Name,
+	}
+
+	cluster = e2eutil.MustNewClusterFromSpec(t, kubernetes, cluster)
+
+	for i := 0; i < clusterSize; i++ {
+		e2eutil.MustWaitForMasterPasswordSource(t, kubernetes, cluster, i, couchbaseutil.MasterPasswordSourceScript, 5*time.Minute)
+	}
+
+	secret.Data["password"] = []byte("new-password")
+	e2eutil.MustUpdateSecret(t, kubernetes, secret)
+
+	for i := 0; i < clusterSize; i++ {
+		name := couchbaseutil.CreateMemberName(cluster.Name, i)
+		e2eutil.MustObserveClusterEvent(t, kubernetes, cluster, k8sutil.MasterPasswordChangedEvent(name, cluster), 10*time.Minute)
+	}
+
+	// The node can only start again if its keys use the password in its file.
+	e2eutil.MustKillPodForMember(t, kubernetes, cluster, 0, false)
+	e2eutil.MustWaitClusterStatusHealthy(t, kubernetes, cluster, 10*time.Minute)
+	e2eutil.MustWaitForMasterPasswordSource(t, kubernetes, cluster, 0, couchbaseutil.MasterPasswordSourceScript, time.Minute)
+}
+
+// TestMasterPasswordScaleUp adds a node and checks it gets the master password.
+func TestMasterPasswordScaleUp(t *testing.T) {
+	f := framework.Global
+
+	kubernetes, cleanup := f.SetupTest(t)
+	defer cleanup()
+
+	framework.Requires(t, kubernetes).AtLeastVersion("8.0.0")
+
+	clusterSize := 2
+
+	secret := mustCreateMasterPasswordSecret(t, kubernetes, "password")
+
+	cluster := clusterOptions().WithEphemeralTopology(clusterSize).Generate(kubernetes)
+	cluster.Spec.Security.EncryptionAtRest = &couchbasev2.EncryptionAtRestSpec{
+		Managed:              true,
+		MasterPasswordSecret: secret.Name,
+	}
+
+	cluster = e2eutil.MustNewClusterFromSpec(t, kubernetes, cluster)
+	cluster = e2eutil.MustResizeCluster(t, 0, clusterSize+1, kubernetes, cluster, 10*time.Minute)
+
+	name := couchbaseutil.CreateMemberName(cluster.Name, clusterSize)
+	e2eutil.MustObserveClusterEvent(t, kubernetes, cluster, k8sutil.MasterPasswordSetEvent(name, cluster), time.Minute)
+	e2eutil.MustWaitForMasterPasswordSource(t, kubernetes, cluster, clusterSize, couchbaseutil.MasterPasswordSourceScript, time.Minute)
+}
+
+// mustWaitForMasterPasswordChangeStarted waits until the operator has written the check file
+// for a node, which means a password change has started on it.
+func mustWaitForMasterPasswordChangeStarted(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, memberName string, timeout time.Duration) {
+	err := retryutil.RetryFor(timeout, func() error {
+		secret, err := k8s.KubeClient.CoreV1().Secrets(cluster.Namespace).Get(context.Background(), k8sutil.KeyShadowSecretName(cluster), metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+
+		if _, ok := secret.Data[earutil.MasterPasswordCheckEntry(memberName)]; !ok {
+			return fmt.Errorf("password change not started on %s yet", memberName)
+		}
+
+		return nil
+	})
+	if err != nil {
+		e2eutil.Die(t, err)
+	}
+}
+
+// TestMasterPasswordNodeDownDuringChange kills a node in the middle of a password change.
+// It comes back with the new password in its file while its keys still use the old one, so
+// it can't start until the operator puts the old password back. The change then finishes.
+func TestMasterPasswordNodeDownDuringChange(t *testing.T) {
+	f := framework.Global
+
+	kubernetes, cleanup := f.SetupTest(t)
+	defer cleanup()
+
+	framework.Requires(t, kubernetes).AtLeastVersion("8.0.0")
+
+	clusterSize := 3
+
+	secret := mustCreateMasterPasswordSecret(t, kubernetes, "password")
+
+	cluster := clusterOptions().WithPersistentTopology(clusterSize).Generate(kubernetes)
+	cluster.Spec.Security.EncryptionAtRest = &couchbasev2.EncryptionAtRestSpec{
+		Managed:              true,
+		MasterPasswordSecret: secret.Name,
+	}
+
+	cluster = e2eutil.MustNewClusterFromSpec(t, kubernetes, cluster)
+
+	for i := 0; i < clusterSize; i++ {
+		e2eutil.MustWaitForMasterPasswordSource(t, kubernetes, cluster, i, couchbaseutil.MasterPasswordSourceScript, 5*time.Minute)
+	}
+
+	secret.Data["password"] = []byte("new-password")
+	e2eutil.MustUpdateSecret(t, kubernetes, secret)
+
+	// Kill the node straight after its new file is written, well before the file can reach
+	// the running pod, so its keys are still on the old password.
+	name := couchbaseutil.CreateMemberName(cluster.Name, 0)
+	mustWaitForMasterPasswordChangeStarted(t, kubernetes, cluster, name, 2*time.Minute)
+	e2eutil.MustKillPodForMember(t, kubernetes, cluster, 0, false)
+
+	e2eutil.MustObserveClusterEvent(t, kubernetes, cluster, k8sutil.MasterPasswordRestoredEvent(name, cluster), 10*time.Minute)
+
+	for i := 0; i < clusterSize; i++ {
+		member := couchbaseutil.CreateMemberName(cluster.Name, i)
+		e2eutil.MustObserveClusterEvent(t, kubernetes, cluster, k8sutil.MasterPasswordChangedEvent(member, cluster), 15*time.Minute)
+	}
+
+	e2eutil.MustWaitClusterStatusHealthy(t, kubernetes, cluster, 10*time.Minute)
+	e2eutil.MustWaitForMasterPasswordSource(t, kubernetes, cluster, 0, couchbaseutil.MasterPasswordSourceScript, time.Minute)
 }

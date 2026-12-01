@@ -1009,6 +1009,10 @@ func registerTests() {
 		framework.NewTestDef(TestBucketKeepsEncryptionWhileNewKeyIsProvisioned).WithTags(TagSuiteP1, TagFeatureEAR),
 		framework.NewTestDef(TestEncryptionStatusReportsEncryptedBucket).WithTags(TagSuiteP1, TagFeatureEAR),
 		framework.NewTestDef(TestEncryptionKeyTestFailureRejected).WithTags(TagSuiteP1, TagFeatureEAR),
+		framework.NewTestDef(TestMasterPasswordSetAndRemove).WithTags(TagSuiteP1, TagFeatureEAR),
+		framework.NewTestDef(TestMasterPasswordChange).WithTags(TagSuiteP1, TagFeatureEAR),
+		framework.NewTestDef(TestMasterPasswordScaleUp).WithTags(TagSuiteP1, TagFeatureEAR),
+		framework.NewTestDef(TestMasterPasswordNodeDownDuringChange).WithTags(TagSuiteP1, TagFeatureEAR),
 
 		// Server group tests
 		framework.NewTestDef(TestServerGroupAddRedistributesPods).WithTags(TagSuiteP1, TagFeatureServerGroups),

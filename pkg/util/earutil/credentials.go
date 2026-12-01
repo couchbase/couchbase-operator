@@ -11,6 +11,8 @@ licenses/APL2.txt.
 package earutil
 
 import (
+	"strings"
+
 	couchbasev2 "github.com/couchbase/couchbase-operator/pkg/apis/couchbase/v2"
 	"github.com/couchbase/couchbase-operator/pkg/util/constants"
 	"github.com/couchbase/couchbase-operator/pkg/util/k8sutil"
@@ -140,4 +142,39 @@ func TLSClientCredentials(t TLSClient, specPrefix string) KeyCredentials {
 			{SecretName: t.ClientSecret, DataKey: constants.KMIPClientSecretPassphraseKey, SpecField: field},
 		},
 	}
+}
+
+// masterPasswordPrefix starts every master password entry in the key shadow Secret.
+// The same Secret also holds key credential files, which are named after the user's
+// Secret. Secret names can't have an underscore, so a credential file can never be
+// mistaken for a master password.
+const masterPasswordPrefix = "master_password-"
+
+// MasterPasswordEntry is the key shadow Secret entry holding a node's master password.
+func MasterPasswordEntry(memberName string) string {
+	return masterPasswordPrefix + memberName
+}
+
+// IsMasterPasswordEntry reports whether a key shadow Secret entry is a master password.
+func IsMasterPasswordEntry(entry string) bool {
+	return strings.HasPrefix(entry, masterPasswordPrefix)
+}
+
+// MasterPasswordCommand is the command a node runs at start up to read its master password.
+func MasterPasswordCommand(memberName string) string {
+	return "cat " + k8sutil.CouchbaseKeyShadowVolumeMountDir + "/" + MasterPasswordEntry(memberName)
+}
+
+// MasterPasswordCheckEntry holds the new password while a password change is in progress.
+func MasterPasswordCheckEntry(memberName string) string {
+	return MasterPasswordEntry(memberName) + "-check"
+}
+
+// MasterPasswordPreviousEntry keeps the old password until the node has moved off it.
+func MasterPasswordPreviousEntry(memberName string) string {
+	return MasterPasswordEntry(memberName) + "-previous"
+}
+
+func MasterPasswordCheckCommand(memberName string) string {
+	return "cat " + k8sutil.CouchbaseKeyShadowVolumeMountDir + "/" + MasterPasswordCheckEntry(memberName)
 }

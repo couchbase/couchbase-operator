@@ -6565,6 +6565,24 @@ func TestValidationEncryptionAtRest(t *testing.T) {
 			expectedErrors: []string{"configuration encryption key validation failed", "encryption key non-existent-key does not exist or is not selected by the encryption at rest selector"},
 		},
 		{
+			name: "TestEncryptionAtRestMasterPasswordNotManaged",
+			mutations: patchMap{"cluster1": jsonpatch.NewPatchSet().Add("/spec/security/encryptionAtRest", &couchbasev2.EncryptionAtRestSpec{
+				Managed:              false,
+				MasterPasswordSecret: "master-password",
+			})},
+			shouldFail:     true,
+			expectedErrors: []string{"spec.security.encryptionAtRest.masterPasswordSecret needs spec.security.encryptionAtRest.managed to be true"},
+		},
+		{
+			name: "TestEncryptionAtRestMasterPasswordSecretMissing",
+			mutations: patchMap{"cluster1": jsonpatch.NewPatchSet().Add("/spec/security/encryptionAtRest", &couchbasev2.EncryptionAtRestSpec{
+				Managed:              true,
+				MasterPasswordSecret: "missing-master-password",
+			})},
+			shouldFail:     true,
+			expectedErrors: []string{"secret missing-master-password referenced by spec.security.encryptionAtRest.masterPasswordSecret must exist"},
+		},
+		{
 			name: "TestEncryptionAtRestNonExistentAuditKey",
 			mutations: patchMap{"cluster1": jsonpatch.NewPatchSet().Add("/spec/security/encryptionAtRest", &couchbasev2.EncryptionAtRestSpec{
 				Managed: true,

@@ -849,6 +849,33 @@ func MustGetEncryptionKeyID(t *testing.T, k8s *types.Cluster, couchbase *couchba
 	return keys.GetKeyByName(keyName).ID
 }
 
+// MustWaitForMasterPasswordSource waits until a node reports the given master password source,
+// script when it reads its password file, or env when it has no password.
+func MustWaitForMasterPasswordSource(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, memberID int, source string, timeout time.Duration) {
+	name := couchbaseutil.CreateMemberName(cluster.Name, memberID)
+
+	client, err := newClient(k8s.KubeClient, cluster, fmt.Sprintf("http://%s.%s.%s.svc:8091", name, cluster.Name, cluster.Namespace))
+	if err != nil {
+		Die(t, err)
+	}
+
+	err = retryutil.RetryFor(timeout, func() error {
+		settings := couchbaseutil.SecretsManagement{}
+		if err := couchbaseutil.GetSecretsManagement(&settings).On(client.client, client.host); err != nil {
+			return err
+		}
+
+		if settings.EncryptionService.PasswordSource != source {
+			return fmt.Errorf("node %s password source is %s, want %s", name, settings.EncryptionService.PasswordSource, source)
+		}
+
+		return nil
+	})
+	if err != nil {
+		Die(t, err)
+	}
+}
+
 func MustPatchEncryptionKeySettings(t *testing.T, k8s *types.Cluster, couchbase *couchbasev2.CouchbaseCluster, keyName string, patches jsonpatch.PatchSet, timeout time.Duration) {
 	keySettingsFetcher := func(c *CouchbaseClient) (interface{}, error) {
 		keys := couchbaseutil.EncryptionKeyList{}

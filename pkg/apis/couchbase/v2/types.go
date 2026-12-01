@@ -6853,6 +6853,12 @@ type EncryptionAtRestSpec struct {
 	// belong to a bucket, such as query temporary files.
 	// Requires Couchbase Server 8.5.0 or later.
 	Other *EncryptionAtRestUsageConfiguration `json:"other,omitempty"`
+
+	// MasterPasswordSecret is the name of a Secret with the master password in its
+	// password key. Nodes use it to protect their encryption keys. If it isn't set,
+	// nodes have no master password.
+	// +optional
+	MasterPasswordSecret string `json:"masterPasswordSecret,omitempty"`
 }
 
 // EncryptionAtRestUsageConfiguration configures encryption for a particular usage.

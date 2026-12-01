@@ -184,3 +184,21 @@ func keys(m map[string]string) []string {
 
 	return out
 }
+
+// TestMasterPasswordEntry checks the name of a node's password entry and the command
+// the node runs to read it, and that a credential entry is never taken for one.
+func TestMasterPasswordEntry(t *testing.T) {
+	entry := MasterPasswordEntry("node-0")
+
+	assert.Equal(t, "master_password-node-0", entry)
+	assert.True(t, IsMasterPasswordEntry(entry))
+	assert.Equal(t, "cat /opt/couchbase/var/lib/couchbase/key/master_password-node-0", MasterPasswordCommand("node-0"))
+	assert.Equal(t, "cat /opt/couchbase/var/lib/couchbase/key/master_password-node-0-check", MasterPasswordCheckCommand("node-0"))
+	assert.True(t, IsMasterPasswordEntry(MasterPasswordCheckEntry("node-0")))
+	assert.True(t, IsMasterPasswordEntry(MasterPasswordPreviousEntry("node-0")))
+
+	// credential entries start with the Secret name, which can't have an underscore,
+	// so a Secret named like a password entry is still not one
+	credential := CredentialFile{SecretName: "master-password-cb", DataKey: "password"}
+	assert.False(t, IsMasterPasswordEntry(credential.ShadowName()))
+}

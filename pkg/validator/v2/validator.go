@@ -107,6 +107,7 @@ func CheckConstraints(v *types.Validator, cluster *couchbasev2.CouchbaseCluster)
 		checkConstraintIndexerMemorySnapshotInterval,
 		checkConstraintIndexerStableSnapshotInterval,
 		checkConstraintAdminSecret,
+		checkConstraintMasterPasswordSecret,
 		checkConstraintLoggingPermissible,
 		checkConstraintLoggingSidecarTLS,
 		checkConstraintAuditLoggingPermissible,
@@ -948,6 +949,45 @@ func checkConstraintAdminSecret(v *types.Validator, cluster *couchbasev2.Couchba
 
 	if errs != nil {
 		return errors.CompositeValidationError(errs...)
+	}
+
+	return nil
+}
+
+// checkConstraintMasterPasswordSecret checks the master password setting before the
+// cluster is accepted. It only works when the operator manages encryption at rest,
+// and the secret must exist with a password in it. An empty password is refused,
+// because the way to turn the password off is to remove the setting.
+func checkConstraintMasterPasswordSecret(v *types.Validator, cluster *couchbasev2.CouchbaseCluster) error {
+	encryptionAtRest := cluster.Spec.Security.EncryptionAtRest
+	if encryptionAtRest == nil || encryptionAtRest.MasterPasswordSecret == "" {
+		return nil
+	}
+
+	if !encryptionAtRest.Managed {
+		return fmt.Errorf("spec.security.encryptionAtRest.masterPasswordSecret needs spec.security.encryptionAtRest.managed to be true")
+	}
+
+	if !v.Options.ValidateSecrets {
+		return nil
+	}
+
+	secret, found, err := v.Abstraction.GetSecret(cluster.Namespace, encryptionAtRest.MasterPasswordSecret)
+	if err != nil {
+		return err
+	}
+
+	if !found {
+		return fmt.Errorf("secret %s referenced by spec.security.encryptionAtRest.masterPasswordSecret must exist", encryptionAtRest.MasterPasswordSecret)
+	}
+
+	password, ok := secret.Data["password"]
+	if !ok {
+		return fmt.Errorf("spec.security.encryptionAtRest.masterPasswordSecret must contain \"password\" key")
+	}
+
+	if len(password) == 0 {
+		return fmt.Errorf("password in spec.security.encryptionAtRest.masterPasswordSecret must not be empty")
 	}
 
 	return nil

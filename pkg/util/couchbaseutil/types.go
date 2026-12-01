@@ -2959,6 +2959,29 @@ type EncryptionAtRestSettings struct {
 	DEKRotationInterval int              `json:"dekRotationInterval,omitempty"`
 }
 
+// SecretsManagement is what a node reports about its master password.
+type SecretsManagement struct {
+	EncryptionService MasterPasswordSettings `json:"encryptionService"`
+}
+
+// MasterPasswordSettings says where a node reads its master password from when it starts.
+type MasterPasswordSettings struct {
+	// PasswordSource is env, the default with no password, or script.
+	PasswordSource string `json:"passwordSource"`
+
+	// PasswordCmd is the command the node runs to print its password, when the source is script.
+	PasswordCmd string `json:"passwordCmd,omitempty"`
+
+	// PasswordState is default while the node has no password, and user_configured once it has one.
+	PasswordState string `json:"passwordState,omitempty"`
+}
+
+const (
+	MasterPasswordSourceEnv    = "env"
+	MasterPasswordSourceScript = "script"
+	MasterPasswordStateDefault = "default"
+)
+
 type AllEncryptionAtRestSettings struct {
 	Config EncryptionAtRestSettings `json:"config,omitempty"`
 	Audit  EncryptionAtRestSettings `json:"audit,omitempty"`

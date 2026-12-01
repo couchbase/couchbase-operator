@@ -246,6 +246,7 @@ func (c *Cluster) reconcile() error {
 		(*Cluster).reconcileVersionBaseline,
 		(*Cluster).reconcilePersistentStatus,
 		(*Cluster).reconcileAdminPassword,
+		(*Cluster).reconcileMasterPasswordStuckNodes,
 		(*Cluster).reconcileTLSPreTopologyChange,
 		(*Cluster).reconcilePVCImages,
 		(*Cluster).reconcilePVCJoined,
@@ -327,6 +328,7 @@ func (c *Cluster) reconcile() error {
 		(*Cluster).reconcileEncryptionKeys,
 		(*Cluster).reconcileEncryptionAtRest,
 		(*Cluster).reconcileEncryptionStatus,
+		(*Cluster).reconcileMasterPassword,
 	}
 
 	if err := postTopologyReconcilers.run(c); err != nil {

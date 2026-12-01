@@ -1474,6 +1474,107 @@ func TestCheckConstraintXDCRRemoteAuthenticationMissingSecret(t *testing.T) {
 	}
 }
 
+// TestCheckConstraintMasterPasswordSecret checks the master password secret is only
+// accepted when encryption at rest is managed and the secret holds a password.
+func TestCheckConstraintMasterPasswordSecret(t *testing.T) {
+	const (
+		namespace  = "default"
+		secretName = "cb-master-password"
+	)
+
+	secretWith := func(data map[string][]byte) runtime.Object {
+		return &v1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: namespace},
+			Data:       data,
+		}
+	}
+
+	testcases := []struct {
+		name            string
+		encryption      *couchbasev2.EncryptionAtRestSpec
+		secret          runtime.Object
+		validateSecrets bool
+		expectedErr     string
+	}{
+		{
+			name:            "no encryption at rest",
+			validateSecrets: true,
+		},
+		{
+			name:            "no master password secret",
+			encryption:      &couchbasev2.EncryptionAtRestSpec{Managed: true},
+			validateSecrets: true,
+		},
+		{
+			name:            "secret with a password",
+			encryption:      &couchbasev2.EncryptionAtRestSpec{Managed: true, MasterPasswordSecret: secretName},
+			secret:          secretWith(map[string][]byte{"password": []byte("password")}),
+			validateSecrets: true,
+		},
+		{
+			name:            "encryption at rest not managed",
+			encryption:      &couchbasev2.EncryptionAtRestSpec{MasterPasswordSecret: secretName},
+			secret:          secretWith(map[string][]byte{"password": []byte("password")}),
+			validateSecrets: true,
+			expectedErr:     "needs spec.security.encryptionAtRest.managed to be true",
+		},
+		{
+			name:            "secret does not exist",
+			encryption:      &couchbasev2.EncryptionAtRestSpec{Managed: true, MasterPasswordSecret: secretName},
+			validateSecrets: true,
+			expectedErr:     "secret cb-master-password referenced by spec.security.encryptionAtRest.masterPasswordSecret must exist",
+		},
+		{
+			name:            "secret without a password key",
+			encryption:      &couchbasev2.EncryptionAtRestSpec{Managed: true, MasterPasswordSecret: secretName},
+			secret:          secretWith(map[string][]byte{"username": []byte("Administrator")}),
+			validateSecrets: true,
+			expectedErr:     "must contain \"password\" key",
+		},
+		{
+			name:            "empty password",
+			encryption:      &couchbasev2.EncryptionAtRestSpec{Managed: true, MasterPasswordSecret: secretName},
+			secret:          secretWith(map[string][]byte{"password": {}}),
+			validateSecrets: true,
+			expectedErr:     "must not be empty",
+		},
+		{
+			name:       "secret not checked when secret validation is off",
+			encryption: &couchbasev2.EncryptionAtRestSpec{Managed: true, MasterPasswordSecret: secretName},
+		},
+	}
+
+	for _, testcase := range testcases {
+		t.Run(testcase.name, func(t *testing.T) {
+			var objects []runtime.Object
+			if testcase.secret != nil {
+				objects = append(objects, testcase.secret)
+			}
+
+			cluster := &couchbasev2.CouchbaseCluster{
+				ObjectMeta: metav1.ObjectMeta{Name: "cb-example", Namespace: namespace},
+				Spec: couchbasev2.ClusterSpec{
+					Security: couchbasev2.CouchbaseClusterSecuritySpec{EncryptionAtRest: testcase.encryption},
+				},
+			}
+
+			v := types.New(k8sfake.NewSimpleClientset(objects...), couchbasefake.NewSimpleClientset(),
+				&types.ValidatorOptions{ValidateSecrets: testcase.validateSecrets})
+
+			err := checkConstraintMasterPasswordSecret(v, cluster)
+
+			switch {
+			case testcase.expectedErr == "" && err != nil:
+				t.Errorf("expected no error but got: %s", err.Error())
+			case testcase.expectedErr != "" && err == nil:
+				t.Errorf("expected error containing %q but got none", testcase.expectedErr)
+			case testcase.expectedErr != "" && !strings.Contains(err.Error(), testcase.expectedErr):
+				t.Errorf("expected error containing %q but got %q", testcase.expectedErr, err.Error())
+			}
+		})
+	}
+}
+
 func TestCheckConstraintXDCRRemoteClusterAuthMethod(t *testing.T) {
 	authSecret := "xdcr-auth"
 	mutualTLS := "xdcr-tls"

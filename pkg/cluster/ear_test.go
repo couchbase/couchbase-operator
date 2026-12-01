@@ -451,6 +451,77 @@ func TestIsCredentialFileMissingError(t *testing.T) {
 	}
 }
 
+// TestIsMasterPasswordFilePendingError checks that only the error for a password
+// file that hasn't reached the pod yet is treated as try again later.
+func TestIsMasterPasswordFilePendingError(t *testing.T) {
+	missingFile := `{"errors":{"_":"command 'cat /key/node-0' finished with error (stderr: 'cat: /key/node-0: No such file or directory')"}}`
+
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{
+			name: "file not in the pod yet",
+			err:  failedRequestError(http.StatusBadRequest, missingFile),
+			want: true,
+		},
+		{
+			name: "other bad request",
+			err:  failedRequestError(http.StatusBadRequest, `{"errors":{"_":"password is not nil"}}`),
+			want: false,
+		},
+		{
+			name: "server error",
+			err:  failedRequestError(http.StatusInternalServerError, missingFile),
+			want: false,
+		},
+		{
+			name: "not a request error",
+			err:  errors.New("connection refused"),
+			want: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, isMasterPasswordFilePendingError(tc.err))
+		})
+	}
+}
+
+// TestWithMasterPasswordEntries checks entries are set and removed on a copy, leaving the
+// original data alone.
+func TestWithMasterPasswordEntries(t *testing.T) {
+	data := map[string][]byte{
+		"aws-creds-credentials": []byte("creds"),
+		"node-0":                []byte("old"),
+		"node-0-check":          []byte("new"),
+	}
+
+	updated := withMasterPasswordEntries(data, map[string][]byte{
+		"node-0":       []byte("new"),
+		"node-0-check": nil,
+	})
+
+	assert.Equal(t, map[string][]byte{
+		"aws-creds-credentials": []byte("creds"),
+		"node-0":                []byte("new"),
+	}, updated)
+
+	assert.Equal(t, []byte("old"), data["node-0"])
+	assert.Contains(t, data, "node-0-check")
+}
+
+func TestIsMasterPasswordMismatchError(t *testing.T) {
+	mismatch := `{"errors":{"_":"secret already exists but it can't be read (key decrypt failed)"}}`
+
+	assert.True(t, isMasterPasswordMismatchError(failedRequestError(http.StatusBadRequest, mismatch)))
+	assert.False(t, isMasterPasswordMismatchError(failedRequestError(http.StatusBadRequest, `{"errors":{"_":"No such file or directory"}}`)))
+	assert.False(t, isMasterPasswordMismatchError(failedRequestError(http.StatusInternalServerError, mismatch)))
+	assert.False(t, isMasterPasswordMismatchError(errors.New("connection refused")))
+}
+
 func TestEncryptionKeyDependency(t *testing.T) {
 	cases := []struct {
 		name string
@@ -837,4 +908,30 @@ func TestKMIPKeyData(t *testing.T) {
 			assert.Equal(t, tc.want, data.EncryptionApproach)
 		})
 	}
+}
+
+// TestKeepMasterPasswordEntries checks that a node's master password stays
+// in the key shadow secret when the secret is rebuilt from the encryption keys,
+// and that the credentials of a removed key are still dropped.
+func TestKeepMasterPasswordEntries(t *testing.T) {
+	password := earutil.MasterPasswordEntry("node-0")
+
+	// rebuilt from the keys, so it has no passwords
+	requested := map[string][]byte{
+		"aws-creds-credentials": []byte("creds"),
+	}
+
+	current := map[string][]byte{
+		"aws-creds-credentials": []byte("creds"),
+		"old-creds-credentials": []byte("creds"),
+		password:                []byte("password"),
+	}
+
+	keepMasterPasswordEntries(requested, current)
+
+	// the password is kept, and the removed key's credentials are still dropped
+	assert.Equal(t, map[string][]byte{
+		"aws-creds-credentials": []byte("creds"),
+		password:                []byte("password"),
+	}, requested)
 }

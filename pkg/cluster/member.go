@@ -551,6 +551,11 @@ func (c *Cluster) initMember(ctx context.Context, newMember couchbaseutil.Member
 		return err
 	}
 
+	// Set the master password before the node joins, so it never runs without one.
+	if err = c.initMemberMasterPassword(newMember); err != nil {
+		return err
+	}
+
 	// Set the hostname.  Sometimes this returns a 500 so needs a retry, I'm guessing
 	// although the server is running and returns cluster information it's not configured
 	// enough to allow host name changes.

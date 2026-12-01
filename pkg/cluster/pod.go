@@ -67,6 +67,11 @@ func (c *Cluster) createPod(ctx context.Context, m couchbaseutil.Member, serverS
 		}
 	}()
 
+	// The password file has to be in the pod when it starts.
+	if err := c.writeMasterPasswordForNewNode(m.Name()); err != nil {
+		return err
+	}
+
 	if c.isSGReschedulingEnabled() {
 		return c.createPodWithRescheduling(ctx, m, serverSpec)
 	}

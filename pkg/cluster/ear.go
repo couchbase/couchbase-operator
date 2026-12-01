@@ -11,9 +11,11 @@ licenses/APL2.txt.
 package cluster
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	goerrors "errors"
+	"fmt"
 	"maps"
 	"net"
 	"net/http"
@@ -34,6 +36,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	k8stypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 )
 
 // encryptionKeyDependency returns the name of the encryption key that key
@@ -113,6 +116,35 @@ func isCredentialFileMissingError(err error, creds earutil.KeyCredentials) bool 
 	}
 
 	return false
+}
+
+// masterPasswordFileMissing is part of the error a node returns when it is told
+// to read its password file before the file has reached the pod.
+const masterPasswordFileMissing = "No such file or directory"
+
+// isMasterPasswordFilePendingError reports whether a node refused to use its password
+// file only because the file isn't in the pod yet. A change to the key shadow secret
+// can take about a minute to reach a pod. The node keeps its old setting, so the next
+// reconcile can simply try again.
+func isMasterPasswordFilePendingError(err error) bool {
+	var fre couchbaseutil.FailedRequestError
+	if !goerrors.As(err, &fre) {
+		return false
+	}
+
+	return fre.StatusCode == http.StatusBadRequest && strings.Contains(fre.Body, masterPasswordFileMissing)
+}
+
+// masterPasswordMismatch is part of the error a node returns when a password can't open its keys.
+const masterPasswordMismatch = "can't be read"
+
+func isMasterPasswordMismatchError(err error) bool {
+	var fre couchbaseutil.FailedRequestError
+	if !goerrors.As(err, &fre) {
+		return false
+	}
+
+	return fre.StatusCode == http.StatusBadRequest && strings.Contains(fre.Body, masterPasswordMismatch)
 }
 
 func (c *Cluster) reconcileEncryptionAtRest() error {
@@ -1201,6 +1233,8 @@ func (c *Cluster) refreshKeyShadowSecret() error {
 		return nil
 	}
 
+	keepMasterPasswordEntries(requestedShadowSecret.Data, currentSecret.Data)
+
 	// There is a difference between empty and nil in Go...
 	if len(requestedShadowSecret.Data) == 0 && len(currentSecret.Data) == 0 {
 		return nil
@@ -1222,9 +1256,399 @@ func (c *Cluster) refreshKeyShadowSecret() error {
 	return nil
 }
 
+// keepMasterPasswordEntries copies each node's master password from the current key
+// shadow secret into the new one. The refresh builds the new secret from the encryption
+// keys only, so it would leave the passwords out. If a node's password went missing,
+// the node could not read it when it restarts and would fail to start.
+func keepMasterPasswordEntries(requested, current map[string][]byte) {
+	for entry, value := range current {
+		if earutil.IsMasterPasswordEntry(entry) {
+			requested[entry] = value
+		}
+	}
+}
+
+// updateMasterPasswordEntries sets master password entries in the key shadow secret in one
+// update, so they reach the pod together. A nil value removes the entry.
+func (c *Cluster) updateMasterPasswordEntries(entries map[string][]byte) error {
+	name := k8sutil.KeyShadowSecretName(c.cluster)
+
+	// Nothing to change, going by the cache, so no API calls.
+	if cached, ok := c.k8s.Secrets.Get(name); ok && reflect.DeepEqual(withMasterPasswordEntries(cached.Data, entries), cached.Data) {
+		return nil
+	}
+
+	// The cache can be a moment behind, so save from a fresh copy and try again if
+	// something else saved the secret in between.
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		secret, err := c.k8s.KubeClient.CoreV1().Secrets(c.cluster.Namespace).Get(context.Background(), name, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+
+		updated := withMasterPasswordEntries(secret.Data, entries)
+		if reflect.DeepEqual(updated, secret.Data) {
+			return nil
+		}
+
+		secret.Data = updated
+
+		_, err = c.k8s.KubeClient.CoreV1().Secrets(c.cluster.Namespace).Update(context.Background(), secret, metav1.UpdateOptions{})
+
+		return err
+	})
+	if err != nil {
+		return errors.NewStackTracedError(err)
+	}
+
+	return nil
+}
+
+// withMasterPasswordEntries returns a copy of data with the entries set, or removed when nil.
+func withMasterPasswordEntries(data, entries map[string][]byte) map[string][]byte {
+	updated := make(map[string][]byte, len(data))
+	for entry, value := range data {
+		updated[entry] = value
+	}
+
+	for entry, value := range entries {
+		if value == nil {
+			delete(updated, entry)
+			continue
+		}
+
+		updated[entry] = value
+	}
+
+	return updated
+}
+
+// enableMasterPassword makes a node protect its keys with the master password. It
+// writes the password into the node's file, then tells the node to read it from
+// there. It returns false when the file hasn't reached the pod yet, and the next
+// reconcile tries again. A node that already reads its file is passed to
+// changeMasterPassword, in case the password has changed.
+func (c *Cluster) enableMasterPassword(member couchbaseutil.Member, password []byte) (bool, error) {
+	settings := couchbaseutil.SecretsManagement{}
+	if err := couchbaseutil.GetSecretsManagement(&settings).On(c.api, member); err != nil {
+		return false, err
+	}
+
+	if settings.EncryptionService.PasswordSource == couchbaseutil.MasterPasswordSourceScript {
+		return c.changeMasterPassword(member, password)
+	}
+
+	if err := c.updateMasterPasswordEntries(map[string][]byte{earutil.MasterPasswordEntry(member.Name()): password}); err != nil {
+		return false, err
+	}
+
+	cmd := earutil.MasterPasswordCommand(member.Name())
+	if err := couchbaseutil.SetMasterPasswordScript(cmd).On(c.api, member); err != nil {
+		if isMasterPasswordFilePendingError(err) {
+			return false, nil
+		}
+
+		return false, err
+	}
+
+	c.raiseEvent(k8sutil.MasterPasswordSetEvent(member.Name(), c.cluster))
+
+	return true, nil
+}
+
+// changeMasterPassword moves a node that already reads its password file onto a new password.
+// The operator can't see when a new file reaches the pod, so it writes a check file with the
+// new password alongside, and asks the node to switch to it. From the node's answer we know if
+// the file isn't there yet, if it is there but the keys still use the old password, or if the
+// keys already use the new one. Returns true once the node is on the new password.
+func (c *Cluster) changeMasterPassword(member couchbaseutil.Member, password []byte) (bool, error) {
+	name := member.Name()
+	entry := earutil.MasterPasswordEntry(name)
+	check := earutil.MasterPasswordCheckEntry(name)
+	previous := earutil.MasterPasswordPreviousEntry(name)
+
+	// The cache is enough to see that nothing needs doing. Anything else is decided on a
+	// fresh copy, because the cache can still show the state before our last save.
+	data := map[string][]byte{}
+	if cached, ok := c.k8s.Secrets.Get(k8sutil.KeyShadowSecretName(c.cluster)); ok {
+		data = cached.Data
+	}
+
+	if !bytes.Equal(data[entry], password) || data[check] != nil {
+		secret, err := c.k8s.KubeClient.CoreV1().Secrets(c.cluster.Namespace).Get(context.Background(), k8sutil.KeyShadowSecretName(c.cluster), metav1.GetOptions{})
+		if err != nil {
+			return false, errors.NewStackTracedError(err)
+		}
+
+		data = secret.Data
+	}
+
+	if bytes.Equal(data[entry], password) && data[check] == nil {
+		return true, nil
+	}
+
+	// Only save the old password when starting a change, not while one is under way.
+	update := map[string][]byte{entry: password, check: password}
+	if data[check] == nil {
+		update[previous] = data[entry]
+	}
+
+	if err := c.updateMasterPasswordEntries(update); err != nil {
+		return false, err
+	}
+
+	err := couchbaseutil.SetMasterPasswordScript(earutil.MasterPasswordCheckCommand(name)).On(c.api, member)
+
+	switch {
+	case isMasterPasswordFilePendingError(err):
+		return false, nil
+	case isMasterPasswordMismatchError(err):
+		if err := couchbaseutil.ReloadMasterPassword().On(c.api, member); err != nil {
+			return false, err
+		}
+
+		// Ask the node again right away. It now uses the new password, so the check
+		// file and the old password can be removed in this same pass.
+		if err := couchbaseutil.SetMasterPasswordScript(earutil.MasterPasswordCheckCommand(name)).On(c.api, member); err != nil {
+			return false, err
+		}
+	case err != nil:
+		return false, err
+	}
+
+	// The node is on the new password. Remove the old one first, so a node that goes
+	// down from here on is never given the old password back.
+	if err := c.updateMasterPasswordEntries(map[string][]byte{previous: nil}); err != nil {
+		return false, err
+	}
+
+	// Point the node back at its normal file and remove the check file.
+	if err := couchbaseutil.SetMasterPasswordScript(earutil.MasterPasswordCommand(name)).On(c.api, member); err != nil {
+		return false, err
+	}
+
+	if err := c.updateMasterPasswordEntries(map[string][]byte{check: nil}); err != nil {
+		return false, err
+	}
+
+	c.raiseEvent(k8sutil.MasterPasswordChangedEvent(name, c.cluster))
+
+	return true, nil
+}
+
+// disableMasterPassword puts a node back to no master password, then removes its files.
+// The node is switched first, because a node that restarts while it still reads a file
+// that's gone can't start.
+func (c *Cluster) disableMasterPassword(member couchbaseutil.Member) error {
+	name := member.Name()
+
+	if err := couchbaseutil.SetMasterPasswordDefault().On(c.api, member); err != nil {
+		return err
+	}
+
+	if err := c.updateMasterPasswordEntries(map[string][]byte{
+		earutil.MasterPasswordEntry(name):         nil,
+		earutil.MasterPasswordCheckEntry(name):    nil,
+		earutil.MasterPasswordPreviousEntry(name): nil,
+	}); err != nil {
+		return err
+	}
+
+	c.raiseEvent(k8sutil.MasterPasswordRemovedEvent(name, c.cluster))
+
+	return nil
+}
+
+// reconcileMasterPasswordStuckNodes puts the old password back for a node that went down
+// in the middle of a password change. If the node restarted after its file got the new
+// password but before its keys did, it can't start until the file has the old one again.
+func (c *Cluster) reconcileMasterPasswordStuckNodes() error {
+	secret, ok := c.k8s.Secrets.Get(k8sutil.KeyShadowSecretName(c.cluster))
+	if !ok {
+		return nil
+	}
+
+	for name := range c.members {
+		if c.callableMembers.Contains(name) {
+			continue
+		}
+
+		previous, ok := secret.Data[earutil.MasterPasswordPreviousEntry(name)]
+		if !ok {
+			continue
+		}
+
+		c.log.Info("Putting old master password back for a node that went down during a password change", "cluster", c.namespacedName(), "pod", name)
+
+		if err := c.updateMasterPasswordEntries(map[string][]byte{
+			earutil.MasterPasswordEntry(name):         previous,
+			earutil.MasterPasswordCheckEntry(name):    nil,
+			earutil.MasterPasswordPreviousEntry(name): nil,
+		}); err != nil {
+			return err
+		}
+
+		c.raiseEvent(k8sutil.MasterPasswordRestoredEvent(name, c.cluster))
+	}
+
+	return nil
+}
+
+// masterPassword returns the password from the user's secret, or nil when none is set.
+func (c *Cluster) masterPassword() ([]byte, error) {
+	ear := c.cluster.Spec.Security.EncryptionAtRest
+	if ear == nil || ear.MasterPasswordSecret == "" || !c.SupportsVersionFeatures(constants.MinimumVersionForEncryptionAtRest) {
+		return nil, nil
+	}
+
+	password, err := c.readCredential(ear.MasterPasswordSecret, constants.AuthSecretPasswordKey)
+	if err != nil {
+		return nil, err
+	}
+
+	// Treating this as no password would remove the password from every node,
+	// so stop and wait for the secret to be fixed instead.
+	if len(password) == 0 {
+		return nil, fmt.Errorf("%w: password in secret %s is empty", errors.ErrResourceAttributeRequired, ear.MasterPasswordSecret)
+	}
+
+	return password, nil
+}
+
+func (c *Cluster) writeMasterPasswordForNewNode(memberName string) error {
+	password, err := c.masterPassword()
+	if err != nil || password == nil {
+		return err
+	}
+
+	entry := earutil.MasterPasswordEntry(memberName)
+
+	// A pod recreated on its old volume already has a file with the password its keys
+	// use. Writing the current password over it could stop the node from starting.
+	if secret, ok := c.k8s.Secrets.Get(k8sutil.KeyShadowSecretName(c.cluster)); ok {
+		if _, found := secret.Data[entry]; found {
+			return nil
+		}
+	}
+
+	return c.updateMasterPasswordEntries(map[string][]byte{entry: password})
+}
+
+func (c *Cluster) initMemberMasterPassword(member couchbaseutil.Member) error {
+	password, err := c.masterPassword()
+	if err != nil || password == nil {
+		return err
+	}
+
+	done, err := c.enableMasterPassword(member, password)
+	if err != nil {
+		return err
+	}
+
+	if !done {
+		return fmt.Errorf("%w: master password file not in pod %s yet", errors.ErrResourceRequired, member.Name())
+	}
+
+	return nil
+}
+
+// reconcileMasterPassword keeps every node's master password in line with the user's
+// secret. It turns it on, changes it, or turns it off when the setting is removed.
+// A node whose password file hasn't reached its pod yet is tried again next time.
+func (c *Cluster) reconcileMasterPassword() error {
+	if !c.SupportsVersionFeatures(constants.MinimumVersionForEncryptionAtRest) {
+		return nil
+	}
+
+	password, err := c.masterPassword()
+	if err != nil {
+		return err
+	}
+
+	if password == nil {
+		secret, ok := c.k8s.Secrets.Get(k8sutil.KeyShadowSecretName(c.cluster))
+		if !ok {
+			return nil
+		}
+
+		var errs []error
+
+		for _, member := range c.readyMembers().ToList() {
+			if _, ok := secret.Data[earutil.MasterPasswordEntry(member.Name())]; !ok {
+				continue
+			}
+
+			if err := c.disableMasterPassword(member); err != nil {
+				errs = append(errs, fmt.Errorf("node %s: %w", member.Name(), err))
+			}
+		}
+
+		return goerrors.Join(append(errs, c.removeOldMasterPasswordEntries())...)
+	}
+
+	var (
+		waiting []string
+		errs    []error
+	)
+
+	for _, member := range c.readyMembers().ToList() {
+		done, err := c.enableMasterPassword(member, password)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("node %s: %w", member.Name(), err))
+			continue
+		}
+
+		if !done {
+			waiting = append(waiting, member.Name())
+		}
+	}
+
+	if len(waiting) > 0 {
+		c.log.Info("Waiting for master password files to reach pods", "cluster", c.namespacedName(), "pods", waiting)
+	}
+
+	return goerrors.Join(append(errs, c.removeOldMasterPasswordEntries())...)
+}
+
+// removeOldMasterPasswordEntries deletes the password files of nodes that are no longer
+// in the cluster.
+func (c *Cluster) removeOldMasterPasswordEntries() error {
+	secret, ok := c.k8s.Secrets.Get(k8sutil.KeyShadowSecretName(c.cluster))
+	if !ok {
+		return nil
+	}
+
+	keep := map[string]bool{}
+
+	for name := range c.members {
+		keep[earutil.MasterPasswordEntry(name)] = true
+		keep[earutil.MasterPasswordCheckEntry(name)] = true
+		keep[earutil.MasterPasswordPreviousEntry(name)] = true
+	}
+
+	remove := map[string][]byte{}
+
+	for entry := range secret.Data {
+		if earutil.IsMasterPasswordEntry(entry) && !keep[entry] {
+			remove[entry] = nil
+		}
+	}
+
+	if len(remove) == 0 {
+		return nil
+	}
+
+	return c.updateMasterPasswordEntries(remove)
+}
+
 func (c *Cluster) needsKeyShadowSecret() (bool, error) {
 	if !c.IsEncryptionAtRestManaged() {
 		return false, nil
+	}
+
+	// Nodes read their master password from a file in the key shadow secret.
+	if c.cluster.Spec.Security.EncryptionAtRest.MasterPasswordSecret != "" {
+		return true, nil
 	}
 
 	requestedKeys, _, err := c.gatherRequestedKeys()

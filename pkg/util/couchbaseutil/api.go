@@ -1327,6 +1327,38 @@ func UpdateEncryptionAtRestSettingsFor(serverName string, settings *EncryptionAt
 	return NewRequest((*Client).PostJSON, encryptionAtRestSettingsPath(serverName), data, nil)
 }
 
+// GetSecretsManagement reads where the node gets its master password from.
+func GetSecretsManagement(settings *SecretsManagement) *Request {
+	return NewRequest((*Client).Get, "/nodes/self/secretsManagement", nil, settings)
+}
+
+// SetMasterPasswordScript tells the node to get its master password by running cmd.
+// The node reads the password straight away and uses it to protect its keys.
+func SetMasterPasswordScript(cmd string) *Request {
+	data := url.Values{}
+	data.Add("encryptionService.passwordSource", MasterPasswordSourceScript)
+	data.Add("encryptionService.passwordCmd", cmd)
+
+	return NewRequest((*Client).Post, "/node/controller/secretsManagement", []byte(data.Encode()), nil)
+}
+
+// SetMasterPasswordDefault puts the node back to the server default, which is no
+// master password. The node removes the password from its keys straight away.
+func SetMasterPasswordDefault() *Request {
+	data := url.Values{}
+	data.Add("encryptionService.passwordSource", MasterPasswordSourceEnv)
+
+	return NewRequest((*Client).Post, "/node/controller/secretsManagement", []byte(data.Encode()), nil)
+}
+
+// ReloadMasterPassword is used after the master password changes and the node's
+// password file has the new one. It tells the node to read the file again and
+// protect its keys with the new password. The request has no password in it,
+// because the node only takes its password from the file and rejects one sent here.
+func ReloadMasterPassword() *Request {
+	return NewRequest((*Client).Post, "/node/controller/changeMasterPassword", nil, nil)
+}
+
 func GetEncryptionAtRestSettings(settings *AllEncryptionAtRestSettings) *Request {
 	return NewRequest((*Client).Get, "/settings/security/encryptionAtRest", nil, settings)
 }
