@@ -102,6 +102,10 @@ func CredentialsFor(key *couchbasev2.CouchbaseEncryptionKey) KeyCredentials {
 		if key.Spec.KMIPKey != nil {
 			return TLSClientCredentials(KMIPTLSClient(key.Spec.KMIPKey), "spec.kmipKey")
 		}
+	case couchbasev2.CouchbaseEncryptionKeyTypeVault:
+		if key.Spec.VaultKey != nil {
+			return TLSClientCredentials(VaultTLSClient(key.Spec.VaultKey), "spec.vaultKey")
+		}
 	}
 
 	return KeyCredentials{}

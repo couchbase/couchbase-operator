@@ -309,6 +309,10 @@ const (
 	// MinimumVersionForOtherEncryptionAtRest is the first Couchbase Server version that
 	// encrypts service data not tied to a bucket.
 	MinimumVersionForOtherEncryptionAtRest = "8.5.0"
+
+	// MinimumVersionForVaultEncryptionKey is the first Couchbase Server version that can keep
+	// encryption keys in HashiCorp Vault.
+	MinimumVersionForVaultEncryptionKey = "8.5.0"
 )
 
 const (

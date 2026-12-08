@@ -36,3 +36,16 @@ func KMIPTLSClient(kmip *couchbasev2.CouchbaseEncryptionKeyKMIP) TLSClient {
 		ClientSecret:          kmip.ClientSecret,
 	}
 }
+
+// VaultTLSClient returns the client TLS configuration of a Vault key.
+func VaultTLSClient(vault *couchbasev2.CouchbaseEncryptionKeyVault) TLSClient {
+	if vault == nil {
+		return TLSClient{}
+	}
+
+	return TLSClient{
+		VerifyWithSystemCA:    vault.VerifyWithSystemCA,
+		VerifyWithCouchbaseCA: vault.VerifyWithCouchbaseCA,
+		ClientSecret:          vault.ClientSecret,
+	}
+}

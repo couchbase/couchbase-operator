@@ -3391,3 +3391,48 @@ func TestThrottleVersionCheck(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckImmutableFieldsVaultKey checks that a Vault key's address, key name and
+// mount path can't change, but its timeout and client secret can.
+func TestCheckImmutableFieldsVaultKey(t *testing.T) {
+	vaultKey := func(change func(*couchbasev2.CouchbaseEncryptionKeyVault)) *couchbasev2.CouchbaseEncryptionKey {
+		vault := &couchbasev2.CouchbaseEncryptionKeyVault{
+			URL:          "https://vault:8200",
+			KeyName:      "mykey",
+			MountPath:    "/transit",
+			TimeoutInMs:  30000,
+			ClientSecret: "vaultlogin",
+		}
+		change(vault)
+
+		return &couchbasev2.CouchbaseEncryptionKey{
+			Spec: couchbasev2.CouchbaseEncryptionKeySpec{
+				KeyType:  couchbasev2.CouchbaseEncryptionKeyTypeVault,
+				VaultKey: vault,
+			},
+		}
+	}
+
+	prev := vaultKey(func(*couchbasev2.CouchbaseEncryptionKeyVault) {})
+
+	cases := []struct {
+		name    string
+		change  func(*couchbasev2.CouchbaseEncryptionKeyVault)
+		wantErr bool
+	}{
+		{name: "new url", change: func(v *couchbasev2.CouchbaseEncryptionKeyVault) { v.URL = "https://other:8200" }, wantErr: true},
+		{name: "new key name", change: func(v *couchbasev2.CouchbaseEncryptionKeyVault) { v.KeyName = "otherkey" }, wantErr: true},
+		{name: "new mount path", change: func(v *couchbasev2.CouchbaseEncryptionKeyVault) { v.MountPath = "/other" }, wantErr: true},
+		{name: "new timeout", change: func(v *couchbasev2.CouchbaseEncryptionKeyVault) { v.TimeoutInMs = 5000 }, wantErr: false},
+		{name: "new client secret", change: func(v *couchbasev2.CouchbaseEncryptionKeyVault) { v.ClientSecret = "newlogin" }, wantErr: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckImmutableFieldsEncryptionKey(prev, vaultKey(tc.change))
+			if tc.wantErr != (err != nil) {
+				t.Errorf("expected error %t, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}

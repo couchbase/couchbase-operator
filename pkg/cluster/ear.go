@@ -1115,6 +1115,34 @@ func (c *Cluster) configureKMIPKey(encryptionKey *couchbaseutil.EncryptionKey, r
 	return nil
 }
 
+// vaultKeyData returns the server settings of a Vault key, apart from the client
+// certificate, key and passphrase, which come from its client secret.
+func vaultKeyData(vault *couchbasev2.CouchbaseEncryptionKeyVault) *couchbaseutil.VaultKeyData {
+	return &couchbaseutil.VaultKeyData{
+		VaultURL:     vault.URL,
+		KeyName:      vault.KeyName,
+		MountPath:    vault.MountPath,
+		ReqTimeoutMs: vault.TimeoutInMs,
+	}
+}
+
+func (c *Cluster) configureVaultKey(encryptionKey *couchbaseutil.EncryptionKey, requestedKey *couchbasev2.CouchbaseEncryptionKey) error {
+	encryptionKey.Type = couchbaseutil.EncryptionKeyTypeHashiCorpVault
+	encryptionKey.Vault = vaultKeyData(requestedKey.Spec.VaultKey)
+
+	tlsClient, err := c.buildTLSClient(earutil.VaultTLSClient(requestedKey.Spec.VaultKey), "spec.vaultKey")
+	if err != nil {
+		return err
+	}
+
+	encryptionKey.Vault.CASelection = tlsClient.CASelection
+	encryptionKey.Vault.KeyPath = tlsClient.KeyPath
+	encryptionKey.Vault.CertPath = tlsClient.CertPath
+	encryptionKey.Vault.KeyPassphrase = tlsClient.KeyPassphrase
+
+	return nil
+}
+
 func (c *Cluster) convertEncryptionKey(key *couchbasev2.CouchbaseEncryptionKey, currentKeys *couchbaseutil.EncryptionKeyList, updateActualKeys func() error) (*couchbaseutil.EncryptionKey, error) {
 	encryptionKey := &couchbaseutil.EncryptionKey{
 		Name:  key.Name,
@@ -1132,6 +1160,10 @@ func (c *Cluster) convertEncryptionKey(key *couchbasev2.CouchbaseEncryptionKey, 
 	case couchbasev2.CouchbaseEncryptionKeyTypeKMIP:
 		err := c.configureKMIPKey(encryptionKey, key)
 		if err != nil {
+			return nil, err
+		}
+	case couchbasev2.CouchbaseEncryptionKeyTypeVault:
+		if err := c.configureVaultKey(encryptionKey, key); err != nil {
 			return nil, err
 		}
 	default:

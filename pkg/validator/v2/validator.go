@@ -6292,6 +6292,12 @@ func CheckConstraintsEncryptionKey(v *types.Validator, key *couchbasev2.Couchbas
 		}
 	}
 
+	if key.Spec.KeyType == couchbasev2.CouchbaseEncryptionKeyTypeVault {
+		if err := validateVaultKey(v, key); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
 	// Every Secret value the key type reads must exist (earutil.CredentialsFor).
 	errs = append(errs, validateKeyCredentials(v, key)...)
 
@@ -6571,6 +6577,18 @@ func validateKMIPKey(v *types.Validator, key *couchbasev2.CouchbaseEncryptionKey
 	}
 
 	return validateTLSClient(v, key.Namespace, earutil.KMIPTLSClient(key.Spec.KMIPKey), "spec.kmipKey")
+}
+
+func validateVaultKey(v *types.Validator, key *couchbasev2.CouchbaseEncryptionKey) error {
+	if key.Spec.VaultKey == nil {
+		return fmt.Errorf("spec.vaultKey is required when spec.keyType is Vault")
+	}
+
+	if key.Spec.VaultKey.ClientSecret == "" {
+		return fmt.Errorf("spec.vaultKey.clientSecret is required when spec.keyType is Vault")
+	}
+
+	return validateTLSClient(v, key.Namespace, earutil.VaultTLSClient(key.Spec.VaultKey), "spec.vaultKey")
 }
 
 // validateTLSClient checks that the client private key decrypts with the
@@ -7566,6 +7584,21 @@ func CheckImmutableFieldsEncryptionKey(prev, current *couchbasev2.CouchbaseEncry
 
 		if current.Spec.AWSKey.KeyRegion != prev.Spec.AWSKey.KeyRegion {
 			return fmt.Errorf("encryption key region cannot be changed")
+		}
+	}
+
+	// Couchbase Server refuses to change these once the key exists.
+	if current.Spec.KeyType == couchbasev2.CouchbaseEncryptionKeyTypeVault && current.Spec.VaultKey != nil && prev.Spec.VaultKey != nil {
+		if current.Spec.VaultKey.URL != prev.Spec.VaultKey.URL {
+			return fmt.Errorf("vault url cannot be changed")
+		}
+
+		if current.Spec.VaultKey.KeyName != prev.Spec.VaultKey.KeyName {
+			return fmt.Errorf("vault keyName cannot be changed")
+		}
+
+		if current.Spec.VaultKey.MountPath != prev.Spec.VaultKey.MountPath {
+			return fmt.Errorf("vault mountPath cannot be changed")
 		}
 	}
 

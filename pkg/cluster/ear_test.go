@@ -935,3 +935,20 @@ func TestKeepMasterPasswordEntries(t *testing.T) {
 		password:                []byte("password"),
 	}, requested)
 }
+
+// TestVaultKeyData checks that a Vault key's settings are sent to the server as written.
+func TestVaultKeyData(t *testing.T) {
+	vault := &couchbasev2.CouchbaseEncryptionKeyVault{
+		URL:         "https://vault:8200",
+		KeyName:     "mykey",
+		MountPath:   "/transit",
+		TimeoutInMs: 30000,
+	}
+
+	data := vaultKeyData(vault)
+
+	assert.Equal(t, "https://vault:8200", data.VaultURL)
+	assert.Equal(t, "mykey", data.KeyName)
+	assert.Equal(t, "/transit", data.MountPath)
+	assert.Equal(t, 30000, data.ReqTimeoutMs)
+}

@@ -84,3 +84,24 @@ metadata:
 spec:
   backup: backup0
   repo: cb-example-2020-01-21T11_08_04
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: vault-client-secret
+type: Opaque
+data:
+  passphrase: cGFzc3dvcmQ=
+  tls.key: LS0tLS1CRUdJTiBFTkNSWVBURUQgUFJJVkFURSBLRVktLS0tLQpNSUgwTUY4R0NTcUdTSWIzRFFFRkRUQlNNREVHQ1NxR1NJYjNEUUVGRERBa0JCQ0VOVzhWMkxEaXo3SFBKSGIvCjAyaXVBZ0lJQURBTUJnZ3Foa2lHOXcwQ0NRVUFNQjBHQ1dDR1NBRmxBd1FCS2dRUWVCTllya3RFQm5lbU4xd3AKK3FYZnlBU0JrTEU4NE1yQlpwTW1pUmtaQVgyNjI0WEZEYm01UHEwYzVuNTBiUEVUN1UvV1p0RDNhajd2OW02dwpkYkJLZVM5QUp1NGQwRy9GdU5xS05LTVF6MDcrbVU4TUN5dUdBSy9EVldLOHF5Tnk1THlTaHZlNlhWS0ZCL1VECkVMM3B0a3c3T0RiUE1nQUpzZTllRTkvdEc2SjA3VlN2TmFEbXhOMjZGdmY3dGFCYkxiZjJPSEJmN25CTjBQYW0KR3ZKMFZ5cnpEdz09Ci0tLS0tRU5EIEVOQ1JZUFRFRCBQUklWQVRFIEtFWS0tLS0tCg==
+  tls.crt: dGVzdA==
+---
+apiVersion: couchbase.com/v2
+kind: CouchbaseEncryptionKey
+metadata:
+  name: vault
+spec:
+  keyType: Vault
+  vaultKey:
+    url: https://vault:8200
+    keyName: mykey
+    clientSecret: vault-client-secret

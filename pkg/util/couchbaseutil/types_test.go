@@ -1289,3 +1289,57 @@ func TestMemcachedGlobalsUnlimitedNodeCapacity(t *testing.T) {
 		t.Errorf("expected %s, got %s", expected, data)
 	}
 }
+
+// TestVaultEncryptionKeyJSON checks that a Vault key is sent to the server in
+// its own format, and that reading it back gives the same settings once the
+// hidden passphrase is copied over, so a settled key is not updated again.
+func TestVaultEncryptionKeyJSON(t *testing.T) {
+	requested := EncryptionKey{
+		Name:  "mykey",
+		Usage: []string{"config-encryption"},
+		Type:  EncryptionKeyTypeHashiCorpVault,
+		Vault: &VaultKeyData{
+			VaultURL:      "https://vault:8200",
+			KeyName:       "mykey",
+			MountPath:     "/transit",
+			ReqTimeoutMs:  30000,
+			CASelection:   CASelectionBoth,
+			KeyPath:       "/keys/key.pem",
+			CertPath:      "/keys/cert.pem",
+			KeyPassphrase: "secret",
+		},
+	}
+
+	encoded, err := json.Marshal(requested)
+	if err != nil {
+		t.Fatalf("Error marshalling vault key: %v", err)
+	}
+
+	expected := `{"type":"hashikms-key","name":"mykey","usage":["config-encryption"],"data":{"vaultURL":"https://vault:8200","keyName":"mykey","mountPath":"/transit","reqTimeoutMs":30000,"caSelection":"useSysAndCbCa","keyPath":"/keys/key.pem","certPath":"/keys/cert.pem","keyPassphrase":"secret"}}`
+	if string(encoded) != expected {
+		t.Errorf("Expected: %s - Got: %s", expected, string(encoded))
+	}
+
+	// What the server gives back for that key. The server hides the passphrase
+	// and adds a few fields of its own.
+	response := `{"data":{"keyName":"mykey","reqTimeoutMs":30000,"keyPath":"/keys/key.pem","keyPassphrase":"******","certPath":"/keys/cert.pem","caSelection":"useSysAndCbCa","vaultURL":"https://vault:8200","mountPath":"/transit","encryptWith":"nodeSecretManager","storedKeyIds":[{"id":"key1","creationDateTime":"2026-12-07T00:00:00Z"}]},"id":0,"name":"mykey","type":"hashikms-key","usage":["config-encryption"],"creationDateTime":"2026-12-07T00:00:00Z"}`
+
+	var actual EncryptionKeyInfo
+	if err := json.Unmarshal([]byte(response), &actual); err != nil {
+		t.Fatalf("Error unmarshalling vault key: %v", err)
+	}
+
+	if actual.Vault == nil {
+		t.Fatalf("Expected vault settings to be set but they are nil")
+	}
+
+	if actual.Vault.KeyPassphrase != "******" {
+		t.Errorf("Expected the hidden passphrase, got %s", actual.Vault.KeyPassphrase)
+	}
+
+	requested.CopyWriteOnlyFields(&actual.EncryptionKey)
+
+	if !reflect.DeepEqual(requested, actual.EncryptionKey) {
+		t.Errorf("Expected the key read back to match the request\nrequested: %+v\nactual:    %+v", *requested.Vault, *actual.Vault)
+	}
+}

@@ -6550,6 +6550,77 @@ func TestValidationEncryptionKeyCreate(t *testing.T) {
 
 	runValidationTest(t, testDefs, validationContext{operation: operationCreate, validationFile: "validation-80.yaml"})
 }
+
+// TestValidationVaultEncryptionKeyCreate checks admission rejects a Vault key
+// that is missing settings or has bad ones.
+func TestValidationVaultEncryptionKeyCreate(t *testing.T) {
+	testDefs := []testDef{
+		{
+			name:           "TestVaultEncryptionKeyMissingSettings",
+			mutations:      patchMap{"vault": jsonpatch.NewPatchSet().Remove("/spec/vaultKey")},
+			shouldFail:     true,
+			expectedErrors: []string{"spec.vaultKey is required when spec.keyType is Vault"},
+		},
+		{
+			name:           "TestVaultEncryptionKeyEmptyClientSecret",
+			mutations:      patchMap{"vault": jsonpatch.NewPatchSet().Replace("/spec/vaultKey/clientSecret", "")},
+			shouldFail:     true,
+			expectedErrors: []string{"spec.vaultKey.clientSecret is required when spec.keyType is Vault"},
+		},
+		{
+			name:           "TestVaultEncryptionKeyNotHTTPS",
+			mutations:      patchMap{"vault": jsonpatch.NewPatchSet().Replace("/spec/vaultKey/url", "http://vault:8200")},
+			shouldFail:     true,
+			expectedErrors: []string{"spec.vaultKey.url"},
+		},
+		{
+			name:           "TestVaultEncryptionKeyTimeoutTooShort",
+			mutations:      patchMap{"vault": jsonpatch.NewPatchSet().Add("/spec/vaultKey/timeoutInMs", 500)},
+			shouldFail:     true,
+			expectedErrors: []string{"spec.vaultKey.timeoutInMs"},
+		},
+		{
+			name:       "TestVaultEncryptionKeyValid",
+			mutations:  patchMap{"vault": jsonpatch.NewPatchSet()},
+			shouldFail: false,
+		},
+	}
+
+	runValidationTest(t, testDefs, validationContext{operation: operationCreate, validationFile: "validation-85.yaml"})
+}
+
+// TestValidationVaultEncryptionKeyUpdate checks the Vault settings the server
+// can't change are blocked, and the others can be changed.
+func TestValidationVaultEncryptionKeyUpdate(t *testing.T) {
+	testDefs := []testDef{
+		{
+			name:           "TestVaultEncryptionKeyChangeURL",
+			mutations:      patchMap{"vault": jsonpatch.NewPatchSet().Replace("/spec/vaultKey/url", "https://newvault:8200")},
+			shouldFail:     true,
+			expectedErrors: []string{"vault url cannot be changed"},
+		},
+		{
+			name:           "TestVaultEncryptionKeyChangeKeyName",
+			mutations:      patchMap{"vault": jsonpatch.NewPatchSet().Replace("/spec/vaultKey/keyName", "otherkey")},
+			shouldFail:     true,
+			expectedErrors: []string{"vault keyName cannot be changed"},
+		},
+		{
+			name:           "TestVaultEncryptionKeyChangeMountPath",
+			mutations:      patchMap{"vault": jsonpatch.NewPatchSet().Replace("/spec/vaultKey/mountPath", "/other")},
+			shouldFail:     true,
+			expectedErrors: []string{"vault mountPath cannot be changed"},
+		},
+		{
+			name:       "TestVaultEncryptionKeyChangeTimeout",
+			mutations:  patchMap{"vault": jsonpatch.NewPatchSet().Replace("/spec/vaultKey/timeoutInMs", 60000)},
+			shouldFail: false,
+		},
+	}
+
+	runValidationTest(t, testDefs, validationContext{operation: operationApply, validationFile: "validation-85.yaml"})
+}
+
 func TestValidationEncryptionAtRest(t *testing.T) {
 	testDefs := []testDef{
 		{
