@@ -313,6 +313,10 @@ const (
 	// MinimumVersionForVaultEncryptionKey is the first Couchbase Server version that can keep
 	// encryption keys in HashiCorp Vault.
 	MinimumVersionForVaultEncryptionKey = "8.5.0"
+
+	// MinimumVersionForGCPEncryptionKey is the first Couchbase Server version that
+	// can use keys kept in Google Cloud KMS.
+	MinimumVersionForGCPEncryptionKey = "8.5.0"
 )
 
 const (
@@ -532,6 +536,9 @@ const (
 
 	// AWSCredentialsSecretKey is the key in the AWS credentials secret that contains the credentials file.
 	AWSCredentialsSecretKey = "credentials"
+
+	// GCPCredentialsSecretKey is where the Google Cloud key file sits in its secret.
+	GCPCredentialsSecretKey = "credentials.json"
 
 	// KMIPClientSecretKey is the key in the KMIP client secret that contains the client private key passphrase.
 	KMIPClientSecretPassphraseKey = "passphrase"

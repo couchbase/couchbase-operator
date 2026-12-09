@@ -1121,6 +1121,69 @@ func TestVaultKeyClientSecretProjected(t *testing.T) {
 	mustNotHaveKeyTestFailedEvent(t, kubernetes, cluster, "no such file or directory")
 }
 
+// mustCreateGCPKey creates a Google Cloud key that reads its key file from a
+// secret. The key file is not a real one, so the server's key test fails and
+// the key is held back.
+func mustCreateGCPKey(t *testing.T, k8s *types.Cluster, name string) (*couchbasev2.CouchbaseEncryptionKey, *corev1.Secret) {
+	secret := e2eutil.MustCreateSecret(t, k8s, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "gcp",
+		},
+		Data: map[string][]byte{
+			"credentials.json": []byte(`{"type": "service_account"}`),
+		},
+	})
+
+	key := &couchbasev2.CouchbaseEncryptionKey{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: name,
+		},
+		Spec: couchbasev2.CouchbaseEncryptionKeySpec{
+			KeyType: couchbasev2.CouchbaseEncryptionKeyTypeGCP,
+			GCPKey: &couchbasev2.CouchbaseEncryptionKeyGCP{
+				KeyResourceID:     "projects/test/locations/global/keyRings/ring/cryptoKeys/key",
+				CredentialsSecret: secret.Name,
+				TimeoutInMs:       1000,
+			},
+			Usage: &couchbasev2.CouchbaseEncryptionKeyUsage{
+				AllBuckets: true,
+			},
+		},
+	}
+
+	key, err := k8s.CRClient.CouchbaseV2().CouchbaseEncryptionKeys(k8s.Namespace).Create(context.TODO(), key, metav1.CreateOptions{})
+	if err != nil {
+		e2eutil.Die(t, fmt.Errorf("failed to create encryption key %s: %w", name, err))
+	}
+
+	return key, secret
+}
+
+// TestGCPKeyCredentialsProjected checks a Google Cloud key file is copied onto
+// the pod, and the server never reports it missing.
+func TestGCPKeyCredentialsProjected(t *testing.T) {
+	f := framework.Global
+
+	kubernetes, cleanup := f.SetupTest(t)
+	defer cleanup()
+
+	framework.Requires(t, kubernetes).AtLeastVersion("8.5.0")
+
+	var secret *corev1.Secret
+
+	cluster, _ := mustCreateHeldBackKeyCluster(t, kubernetes, func() *couchbasev2.CouchbaseEncryptionKey {
+		var key *couchbasev2.CouchbaseEncryptionKey
+
+		key, secret = mustCreateGCPKey(t, kubernetes, "gcp")
+
+		return key
+	})
+
+	podName := couchbaseutil.CreateMemberName(cluster.Name, 0)
+	mustCheckFileContents(t, kubernetes, podName, string(secret.Data["credentials.json"]), "/opt/couchbase/var/lib/couchbase/key/gcp-credentials.json")
+	mustNotHaveKeyTestFailedEvent(t, kubernetes, cluster, "no such file or directory")
+}
+
 // mustCheckKMIPClientFiles checks the pod has the secret's client key and certificate.
 func mustCheckKMIPClientFiles(t *testing.T, kubernetes *types.Cluster, cluster *couchbasev2.CouchbaseCluster, secret *corev1.Secret) {
 	podName := couchbaseutil.CreateMemberName(cluster.Name, 0)

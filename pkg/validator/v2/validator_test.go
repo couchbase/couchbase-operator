@@ -3442,3 +3442,44 @@ func TestCheckImmutableFieldsVaultKey(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckImmutableFieldsGCPKey checks a Google Cloud key's address can't
+// change, but its timeout and secret can.
+func TestCheckImmutableFieldsGCPKey(t *testing.T) {
+	gcpKey := func(change func(*couchbasev2.CouchbaseEncryptionKeyGCP)) *couchbasev2.CouchbaseEncryptionKey {
+		gcp := &couchbasev2.CouchbaseEncryptionKeyGCP{
+			KeyResourceID: "projects/test/locations/global/keyRings/ring/cryptoKeys/key",
+			TimeoutInMs:   30000,
+		}
+		change(gcp)
+
+		return &couchbasev2.CouchbaseEncryptionKey{
+			Spec: couchbasev2.CouchbaseEncryptionKeySpec{
+				KeyType: couchbasev2.CouchbaseEncryptionKeyTypeGCP,
+				GCPKey:  gcp,
+			},
+		}
+	}
+
+	prev := gcpKey(func(*couchbasev2.CouchbaseEncryptionKeyGCP) {})
+	other := "projects/test/locations/global/keyRings/ring/cryptoKeys/other"
+
+	cases := []struct {
+		name    string
+		change  func(*couchbasev2.CouchbaseEncryptionKeyGCP)
+		wantErr bool
+	}{
+		{name: "new address", change: func(g *couchbasev2.CouchbaseEncryptionKeyGCP) { g.KeyResourceID = other }, wantErr: true},
+		{name: "new timeout", change: func(g *couchbasev2.CouchbaseEncryptionKeyGCP) { g.TimeoutInMs = 5000 }, wantErr: false},
+		{name: "new secret", change: func(g *couchbasev2.CouchbaseEncryptionKeyGCP) { g.CredentialsSecret = "gcp" }, wantErr: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckImmutableFieldsEncryptionKey(prev, gcpKey(tc.change))
+			if tc.wantErr != (err != nil) {
+				t.Errorf("expected error %t, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}

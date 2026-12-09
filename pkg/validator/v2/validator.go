@@ -6306,6 +6306,10 @@ func CheckConstraintsEncryptionKey(v *types.Validator, key *couchbasev2.Couchbas
 		}
 	}
 
+	if key.Spec.KeyType == couchbasev2.CouchbaseEncryptionKeyTypeGCP && key.Spec.GCPKey == nil {
+		errs = append(errs, fmt.Errorf("spec.gcpKey is required when spec.keyType is GCP"))
+	}
+
 	// Every Secret value the key type reads must exist (earutil.CredentialsFor).
 	errs = append(errs, validateKeyCredentials(v, key)...)
 
@@ -7607,6 +7611,13 @@ func CheckImmutableFieldsEncryptionKey(prev, current *couchbasev2.CouchbaseEncry
 
 		if current.Spec.VaultKey.MountPath != prev.Spec.VaultKey.MountPath {
 			return fmt.Errorf("vault mountPath cannot be changed")
+		}
+	}
+
+	// Couchbase Server won't let the key address change once the key exists.
+	if current.Spec.KeyType == couchbasev2.CouchbaseEncryptionKeyTypeGCP && current.Spec.GCPKey != nil && prev.Spec.GCPKey != nil {
+		if current.Spec.GCPKey.KeyResourceID != prev.Spec.GCPKey.KeyResourceID {
+			return fmt.Errorf("gcp keyResourceId cannot be changed")
 		}
 	}
 

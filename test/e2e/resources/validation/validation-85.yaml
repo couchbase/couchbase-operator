@@ -105,3 +105,12 @@ spec:
     url: https://vault:8200
     keyName: mykey
     clientSecret: vault-client-secret
+---
+apiVersion: couchbase.com/v2
+kind: CouchbaseEncryptionKey
+metadata:
+  name: gcp
+spec:
+  keyType: GCP
+  gcpKey:
+    keyResourceId: projects/test/locations/global/keyRings/ring/cryptoKeys/key

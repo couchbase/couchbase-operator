@@ -6621,6 +6621,64 @@ func TestValidationVaultEncryptionKeyUpdate(t *testing.T) {
 	runValidationTest(t, testDefs, validationContext{operation: operationApply, validationFile: "validation-85.yaml"})
 }
 
+// TestValidationGCPEncryptionKeyCreate checks admission rejects a Google Cloud
+// key that is missing settings or has bad ones.
+func TestValidationGCPEncryptionKeyCreate(t *testing.T) {
+	testDefs := []testDef{
+		{
+			name:           "TestGCPEncryptionKeyMissingSettings",
+			mutations:      patchMap{"gcp": jsonpatch.NewPatchSet().Remove("/spec/gcpKey")},
+			shouldFail:     true,
+			expectedErrors: []string{"spec.gcpKey is required when spec.keyType is GCP"},
+		},
+		{
+			name:           "TestGCPEncryptionKeyVersionAddress",
+			mutations:      patchMap{"gcp": jsonpatch.NewPatchSet().Replace("/spec/gcpKey/keyResourceId", "projects/test/locations/global/keyRings/ring/cryptoKeys/key/cryptoKeyVersions/1")},
+			shouldFail:     true,
+			expectedErrors: []string{"spec.gcpKey.keyResourceId"},
+		},
+		{
+			name:           "TestGCPEncryptionKeyMissingSecret",
+			mutations:      patchMap{"gcp": jsonpatch.NewPatchSet().Add("/spec/gcpKey/credentialsSecret", "nosuchsecret")},
+			shouldFail:     true,
+			expectedErrors: []string{"secret nosuchsecret referenced by spec.gcpKey.credentialsSecret must exist"},
+		},
+		{
+			name:           "TestGCPEncryptionKeyTimeoutTooShort",
+			mutations:      patchMap{"gcp": jsonpatch.NewPatchSet().Add("/spec/gcpKey/timeoutInMs", 500)},
+			shouldFail:     true,
+			expectedErrors: []string{"spec.gcpKey.timeoutInMs"},
+		},
+		{
+			name:       "TestGCPEncryptionKeyValid",
+			mutations:  patchMap{"gcp": jsonpatch.NewPatchSet()},
+			shouldFail: false,
+		},
+	}
+
+	runValidationTest(t, testDefs, validationContext{operation: operationCreate, validationFile: "validation-85.yaml"})
+}
+
+// TestValidationGCPEncryptionKeyUpdate checks a Google Cloud key's address
+// can't change, but its timeout can.
+func TestValidationGCPEncryptionKeyUpdate(t *testing.T) {
+	testDefs := []testDef{
+		{
+			name:           "TestGCPEncryptionKeyChangeAddress",
+			mutations:      patchMap{"gcp": jsonpatch.NewPatchSet().Replace("/spec/gcpKey/keyResourceId", "projects/test/locations/global/keyRings/ring/cryptoKeys/other")},
+			shouldFail:     true,
+			expectedErrors: []string{"gcp keyResourceId cannot be changed"},
+		},
+		{
+			name:       "TestGCPEncryptionKeyChangeTimeout",
+			mutations:  patchMap{"gcp": jsonpatch.NewPatchSet().Replace("/spec/gcpKey/timeoutInMs", 60000)},
+			shouldFail: false,
+		},
+	}
+
+	runValidationTest(t, testDefs, validationContext{operation: operationApply, validationFile: "validation-85.yaml"})
+}
+
 func TestValidationEncryptionAtRest(t *testing.T) {
 	testDefs := []testDef{
 		{

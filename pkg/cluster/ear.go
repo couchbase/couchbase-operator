@@ -1143,6 +1143,21 @@ func (c *Cluster) configureVaultKey(encryptionKey *couchbaseutil.EncryptionKey, 
 	return nil
 }
 
+// gcpKeyData turns a Google Cloud key's settings into what the server needs.
+// The key file path is only set when the key uses a secret.
+func gcpKeyData(gcp *couchbasev2.CouchbaseEncryptionKeyGCP) *couchbaseutil.GCPKeyData {
+	data := &couchbaseutil.GCPKeyData{
+		KeyResourceID: gcp.KeyResourceID,
+		ReqTimeoutMs:  gcp.TimeoutInMs,
+	}
+
+	if f := earutil.GCPCredentialsFile(gcp); f != nil {
+		data.CredentialsFile = f.MountPath()
+	}
+
+	return data
+}
+
 func (c *Cluster) convertEncryptionKey(key *couchbasev2.CouchbaseEncryptionKey, currentKeys *couchbaseutil.EncryptionKeyList, updateActualKeys func() error) (*couchbaseutil.EncryptionKey, error) {
 	encryptionKey := &couchbaseutil.EncryptionKey{
 		Name:  key.Name,
@@ -1166,6 +1181,9 @@ func (c *Cluster) convertEncryptionKey(key *couchbasev2.CouchbaseEncryptionKey, 
 		if err := c.configureVaultKey(encryptionKey, key); err != nil {
 			return nil, err
 		}
+	case couchbasev2.CouchbaseEncryptionKeyTypeGCP:
+		encryptionKey.Type = couchbaseutil.EncryptionKeyTypeGCPKMS
+		encryptionKey.GCP = gcpKeyData(key.Spec.GCPKey)
 	default:
 		return nil, errors.ErrUnsupportedEncryptionKeyType
 	}

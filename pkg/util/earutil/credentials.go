@@ -21,6 +21,7 @@ import (
 // Server request fields that receive the path of a mounted credential file.
 const (
 	ServerFieldAWSCredentialsFile = "credentialsFile"
+	ServerFieldGCPCredentialsFile = "credentialsFile"
 	ServerFieldTLSClientCertPath  = "certPath"
 	ServerFieldTLSClientKeyPath   = "keyPath"
 )
@@ -106,6 +107,10 @@ func CredentialsFor(key *couchbasev2.CouchbaseEncryptionKey) KeyCredentials {
 		if key.Spec.VaultKey != nil {
 			return TLSClientCredentials(VaultTLSClient(key.Spec.VaultKey), "spec.vaultKey")
 		}
+	case couchbasev2.CouchbaseEncryptionKeyTypeGCP:
+		if f := GCPCredentialsFile(key.Spec.GCPKey); f != nil {
+			return KeyCredentials{Files: []CredentialFile{*f}}
+		}
 	}
 
 	return KeyCredentials{}
@@ -123,6 +128,21 @@ func AWSCredentialsFile(aws *couchbasev2.CouchbaseEncryptionKeyAWS) *CredentialF
 		DataKey:     constants.AWSCredentialsSecretKey,
 		SpecField:   "spec.awsKey.credentialsSecret",
 		ServerField: ServerFieldAWSCredentialsFile,
+	}
+}
+
+// GCPCredentialsFile returns the Google Cloud key file, or nil when the key
+// uses GKE Workload Identity instead.
+func GCPCredentialsFile(gcp *couchbasev2.CouchbaseEncryptionKeyGCP) *CredentialFile {
+	if gcp == nil || gcp.CredentialsSecret == "" {
+		return nil
+	}
+
+	return &CredentialFile{
+		SecretName:  gcp.CredentialsSecret,
+		DataKey:     constants.GCPCredentialsSecretKey,
+		SpecField:   "spec.gcpKey.credentialsSecret",
+		ServerField: ServerFieldGCPCredentialsFile,
 	}
 }
 

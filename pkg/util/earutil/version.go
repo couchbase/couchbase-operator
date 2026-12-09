@@ -27,6 +27,8 @@ func MinimumServerVersionForKeyType(keyType couchbasev2.CouchbaseEncryptionKeyTy
 		return constants.MinimumVersionForEncryptionAtRest
 	case couchbasev2.CouchbaseEncryptionKeyTypeVault:
 		return constants.MinimumVersionForVaultEncryptionKey
+	case couchbasev2.CouchbaseEncryptionKeyTypeGCP:
+		return constants.MinimumVersionForGCPEncryptionKey
 	}
 
 	// Unknown types are rejected by the CRD enum and by convertEncryptionKey.

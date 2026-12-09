@@ -1343,3 +1343,61 @@ func TestVaultEncryptionKeyJSON(t *testing.T) {
 		t.Errorf("Expected the key read back to match the request\nrequested: %+v\nactual:    %+v", *requested.Vault, *actual.Vault)
 	}
 }
+
+// TestGCPEncryptionKeyJSON checks a Google Cloud key is sent in the server's
+// format, and that what the server sends back matches what we sent, so the
+// key is not updated again and again.
+func TestGCPEncryptionKeyJSON(t *testing.T) {
+	cases := []struct {
+		name     string
+		file     string
+		sent     string
+		returned string
+	}{
+		{
+			name:     "key file",
+			file:     "/keys/gcp.json",
+			sent:     `{"type":"gcpkms-symmetric-key","name":"gcp","usage":["config-encryption"],"data":{"keyResourceId":"projects/test/locations/global/keyRings/ring/cryptoKeys/key","credentialsFile":"/keys/gcp.json","reqTimeoutMs":30000}}`,
+			returned: `{"data":{"reqTimeoutMs":30000,"credentialsFile":"/keys/gcp.json","keyResourceId":"projects/test/locations/global/keyRings/ring/cryptoKeys/key","storedKeyIds":[{"id":"key1","creationDateTime":"2026-12-09T00:00:00Z"}]},"id":0,"name":"gcp","type":"gcpkms-symmetric-key","usage":["config-encryption"],"creationDateTime":"2026-12-09T00:00:00Z"}`,
+		},
+		{
+			// With Workload Identity we send no file, and the server sends back an empty one.
+			name:     "workload identity",
+			sent:     `{"type":"gcpkms-symmetric-key","name":"gcp","usage":["config-encryption"],"data":{"keyResourceId":"projects/test/locations/global/keyRings/ring/cryptoKeys/key","reqTimeoutMs":30000}}`,
+			returned: `{"data":{"reqTimeoutMs":30000,"credentialsFile":"","keyResourceId":"projects/test/locations/global/keyRings/ring/cryptoKeys/key","storedKeyIds":[{"id":"key1","creationDateTime":"2026-12-09T00:00:00Z"}]},"id":0,"name":"gcp","type":"gcpkms-symmetric-key","usage":["config-encryption"],"creationDateTime":"2026-12-09T00:00:00Z"}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			key := EncryptionKey{
+				Name:  "gcp",
+				Usage: []string{"config-encryption"},
+				Type:  EncryptionKeyTypeGCPKMS,
+				GCP: &GCPKeyData{
+					KeyResourceID:   "projects/test/locations/global/keyRings/ring/cryptoKeys/key",
+					CredentialsFile: tc.file,
+					ReqTimeoutMs:    30000,
+				},
+			}
+
+			sent, err := json.Marshal(key)
+			if err != nil {
+				t.Fatalf("Error marshalling gcp key: %v", err)
+			}
+
+			if string(sent) != tc.sent {
+				t.Errorf("Expected: %s - Got: %s", tc.sent, string(sent))
+			}
+
+			var returned EncryptionKeyInfo
+			if err := json.Unmarshal([]byte(tc.returned), &returned); err != nil {
+				t.Fatalf("Error unmarshalling gcp key: %v", err)
+			}
+
+			if !reflect.DeepEqual(key, returned.EncryptionKey) {
+				t.Errorf("Expected the key read back to match what we sent\nsent:     %+v\nreturned: %+v", *key.GCP, *returned.GCP)
+			}
+		})
+	}
+}

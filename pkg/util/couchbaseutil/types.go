@@ -2676,6 +2676,8 @@ const (
 	EncryptionKeyTypeKMIPAES256 EncryptionKeyType = "kmip-aes-key-256"
 	// EncryptionKeyTypeHashiCorpVault is a key kept in HashiCorp Vault.
 	EncryptionKeyTypeHashiCorpVault EncryptionKeyType = "hashikms-key"
+	// EncryptionKeyTypeGCPKMS is the server's name for a key kept in Google Cloud KMS.
+	EncryptionKeyTypeGCPKMS EncryptionKeyType = "gcpkms-symmetric-key"
 )
 
 // Common encryption key usage patterns.
@@ -2715,6 +2717,7 @@ type EncryptionKey struct {
 	AWS           *AWSKeyData           `json:"-"`
 	KMIP          *KMIPKeyData          `json:"-"`
 	Vault         *VaultKeyData         `json:"-"`
+	GCP           *GCPKeyData           `json:"-"`
 }
 
 type EncryptionKeyList []EncryptionKeyInfo
@@ -2851,6 +2854,8 @@ func (e EncryptionKey) MarshalJSON() ([]byte, error) {
 		key.Data = e.KMIP
 	case EncryptionKeyTypeHashiCorpVault:
 		key.Data = e.Vault
+	case EncryptionKeyTypeGCPKMS:
+		key.Data = e.GCP
 	}
 
 	return json.Marshal(key)
@@ -2881,6 +2886,8 @@ func (e *EncryptionKeyInfo) UnmarshalJSON(data []byte) error {
 		err = json.Unmarshal(temp.Data, &e.KMIP)
 	case EncryptionKeyTypeHashiCorpVault:
 		err = json.Unmarshal(temp.Data, &e.Vault)
+	case EncryptionKeyTypeGCPKMS:
+		err = json.Unmarshal(temp.Data, &e.GCP)
 	}
 
 	if err != nil {
@@ -2929,6 +2936,14 @@ type VaultKeyData struct {
 	KeyPath       string `json:"keyPath"`
 	CertPath      string `json:"certPath"`
 	KeyPassphrase string `json:"keyPassphrase,omitempty"`
+}
+
+// GCPKeyData holds the settings the server needs for a key kept in Google Cloud KMS.
+// CredentialsFile is empty when the key uses GKE Workload Identity.
+type GCPKeyData struct {
+	KeyResourceID   string `json:"keyResourceId"`
+	CredentialsFile string `json:"credentialsFile,omitempty"`
+	ReqTimeoutMs    int    `json:"reqTimeoutMs,omitempty"`
 }
 
 // TLSClientData holds the client TLS values the server needs for a key type

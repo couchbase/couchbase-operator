@@ -151,6 +151,25 @@ func TestCredentialsFor(t *testing.T) {
 			wantValues:  []string{"passphrase"},
 			wantSpecRef: "spec.vaultKey.clientSecret",
 		},
+		{
+			name: "GCP with Workload Identity reads nothing",
+			spec: couchbasev2.CouchbaseEncryptionKeySpec{
+				KeyType: couchbasev2.CouchbaseEncryptionKeyTypeGCP,
+				GCPKey:  &couchbasev2.CouchbaseEncryptionKeyGCP{KeyResourceID: "projects/test/locations/global/keyRings/ring/cryptoKeys/key"},
+			},
+		},
+		{
+			name: "GCP key file",
+			spec: couchbasev2.CouchbaseEncryptionKeySpec{
+				KeyType: couchbasev2.CouchbaseEncryptionKeyTypeGCP,
+				GCPKey: &couchbasev2.CouchbaseEncryptionKeyGCP{
+					KeyResourceID:     "projects/test/locations/global/keyRings/ring/cryptoKeys/key",
+					CredentialsSecret: "gcp",
+				},
+			},
+			wantPaths:   map[string]string{"credentialsFile": mountDir + "gcp-credentials.json"},
+			wantSpecRef: "spec.gcpKey.credentialsSecret",
+		},
 	}
 
 	for _, tc := range cases {
@@ -228,6 +247,7 @@ func TestMinimumServerVersionForKeyType(t *testing.T) {
 		couchbasev2.CouchbaseEncryptionKeyTypeAWS:           "8.0.0",
 		couchbasev2.CouchbaseEncryptionKeyTypeKMIP:          "8.0.0",
 		couchbasev2.CouchbaseEncryptionKeyTypeVault:         "8.5.0",
+		couchbasev2.CouchbaseEncryptionKeyTypeGCP:           "8.5.0",
 	}
 
 	for keyType, want := range cases {

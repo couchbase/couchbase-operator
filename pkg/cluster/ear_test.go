@@ -952,3 +952,24 @@ func TestVaultKeyData(t *testing.T) {
 	assert.Equal(t, "/transit", data.MountPath)
 	assert.Equal(t, 30000, data.ReqTimeoutMs)
 }
+
+// TestGCPKeyData checks a Google Cloud key's settings are sent to the server
+// as written, with a key file path only when a secret is given.
+func TestGCPKeyData(t *testing.T) {
+	gcp := &couchbasev2.CouchbaseEncryptionKeyGCP{
+		KeyResourceID: "projects/test/locations/global/keyRings/ring/cryptoKeys/key",
+		TimeoutInMs:   30000,
+	}
+
+	data := gcpKeyData(gcp)
+
+	assert.Equal(t, "projects/test/locations/global/keyRings/ring/cryptoKeys/key", data.KeyResourceID)
+	assert.Equal(t, 30000, data.ReqTimeoutMs)
+	assert.Empty(t, data.CredentialsFile)
+
+	gcp.CredentialsSecret = "gcp"
+
+	data = gcpKeyData(gcp)
+
+	assert.Equal(t, "/opt/couchbase/var/lib/couchbase/key/gcp-credentials.json", data.CredentialsFile)
+}
