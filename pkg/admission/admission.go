@@ -275,6 +275,13 @@ func couchbaseClustersValidate(config *Config, ar admissionv1.AdmissionReview) *
 			return errorResponse(err)
 		}
 	} else {
+		if ar.Request.Operation == admissionv1.Create {
+			if err := validator.CheckCreateConstraints(couchbaseCluster); err != nil {
+				log.Error(err, "Rejecting resource")
+				return errorResponse(err)
+			}
+		}
+
 		// Check that the CouchbaseCluster is correctly configured
 		if warnings, err := validator.CheckConstraints(validator.New(GetClient(), GetCouchbaseClient(), options), couchbaseCluster); err != nil {
 			log.Error(err, "Rejecting resource")

@@ -470,6 +470,9 @@ func (rv *reconcileValidator) validateCredentials(cbCluster *couchbasev2.Couchba
 				unreconcilable.ReasonDependencyMissing, missing)
 
 			errs = append(errs, goerrors.New(missing))
+		} else if expired := validationv2.CheckCredentialExpiry(credential); err == nil && expired != nil {
+			rv.tracker.Mark(unreconcilable.Ref{Kind: couchbasev2.CredentialCRDResourceKind, Name: credential.Name},
+				unreconcilable.ReasonExpired, expired.Error())
 		}
 	}
 

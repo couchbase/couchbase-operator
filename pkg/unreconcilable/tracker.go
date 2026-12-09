@@ -53,6 +53,9 @@ const (
 	// would take a quota it shares with its siblings past its limit.
 	ReasonQuotaExceeded Reason = "QuotaExceeded"
 
+	// ReasonExpired means the resource expires too soon for Couchbase Server to accept it.
+	ReasonExpired Reason = "Expired"
+
 	// ReasonValidated is the reason on the False condition.
 	ReasonValidated Reason = "Validated"
 )

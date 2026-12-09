@@ -7271,7 +7271,8 @@ type CouchbaseCredentialSpec struct {
 	Description string `json:"description,omitempty"`
 
 	// ExpiresAt is when the credential stops being usable. It must be at least 5 minutes
-	// in the future. When omitted, the credential does not expire.
+	// in the future when set or changed, and the credential is not updated within 5 minutes of
+	// it. When omitted, the credential does not expire.
 	ExpiresAt *metav1.Time `json:"expiresAt,omitempty"`
 
 	// Guardrails restricts how the credential may be used.

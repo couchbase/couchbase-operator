@@ -64,10 +64,6 @@ func checkConstraintsCouchbaseCredential(v *types.Validator, credential *couchba
 		errs = append(errs, fmt.Errorf("credential ID %q must not be longer than %d characters, set spec.id to a shorter ID", id, credentialIDMaxLength))
 	}
 
-	if expiresAt := credential.Spec.ExpiresAt; expiresAt != nil && time.Until(expiresAt.Time) < credentialExpiryMinimum {
-		errs = append(errs, fmt.Errorf("spec.expiresAt must be at least %v in the future", credentialExpiryMinimum))
-	}
-
 	warnings, missing, err := checkCredentialSecret(v, credential)
 	if err != nil {
 		errs = append(errs, err)
@@ -82,6 +78,26 @@ func checkConstraintsCouchbaseCredential(v *types.Validator, credential *couchba
 	}
 
 	return warnings, missing, nil
+}
+
+// CheckCredentialExpiry rejects an expiry Couchbase Server would not accept. It is not part of
+// the constraints checked on every update, since an unchanged credential drifts below the minimum.
+func CheckCredentialExpiry(credential *couchbasev2.CouchbaseCredential) error {
+	expiresAt := credential.Spec.ExpiresAt
+	if expiresAt == nil || time.Until(expiresAt.Time) >= credentialExpiryMinimum || checkAnnotationSkipValidation(credential.Annotations) {
+		return nil
+	}
+
+	return fmt.Errorf("spec.expiresAt must be at least %v in the future", credentialExpiryMinimum)
+}
+
+// CheckChangeConstraintsCouchbaseCredential checks spec.expiresAt only when an update changes it.
+func CheckChangeConstraintsCouchbaseCredential(prev, current *couchbasev2.CouchbaseCredential) error {
+	if current.Spec.ExpiresAt.Equal(prev.Spec.ExpiresAt) {
+		return nil
+	}
+
+	return CheckCredentialExpiry(current)
 }
 
 // checkCredentialSecret checks the secret holds the keys the credential's type requires,

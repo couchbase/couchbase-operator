@@ -156,9 +156,22 @@ func CheckChangeConstraints(v *types.Validator, current, updated runtime.Object)
 		if t2, ok := updated.(*couchbasev2.CouchbaseEphemeralBucket); ok {
 			return false, nil, validationv2.CheckChangeConstraintsEphemeralBucket(v, t, t2, nil)
 		}
+	case *couchbasev2.CouchbaseCredential:
+		if t2, ok := updated.(*couchbasev2.CouchbaseCredential); ok {
+			return false, nil, validationv2.CheckChangeConstraintsCouchbaseCredential(t, t2)
+		}
 	}
 
 	return false, nil, nil
+}
+
+// CheckCreateConstraints validates what only a new resource must meet.
+func CheckCreateConstraints(resource runtime.Object) error {
+	if t, ok := resource.(*couchbasev2.CouchbaseCredential); ok {
+		return validationv2.CheckCredentialExpiry(t)
+	}
+
+	return nil
 }
 
 func CheckDeleteConstraints(v *types.Validator, resource runtime.Object) error {

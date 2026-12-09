@@ -115,7 +115,7 @@ func TestCheckConstraintsCouchbaseCredential(t *testing.T) {
 			wantErr: "must not be longer than 128 characters",
 		},
 		{
-			name: "expiry too soon",
+			name: "expiry too soon is only checked on create and change",
 			credential: func() *couchbasev2.CouchbaseCredential {
 				credential := newCredential("cred", "secret", nil)
 				credential.Spec.ExpiresAt = &metav1.Time{Time: time.Now().Add(time.Minute)}
@@ -123,7 +123,6 @@ func TestCheckConstraintsCouchbaseCredential(t *testing.T) {
 				return credential
 			}(),
 			secrets: []runtime.Object{newCredentialSecret("secret", awsSecretData)},
-			wantErr: "spec.expiresAt must be at least 5m0s in the future",
 		},
 		{
 			name: "being deleted is not validated",
@@ -189,6 +188,36 @@ func TestCheckConstraintsCouchbaseCredential(t *testing.T) {
 				t.Errorf("warnings = %q, want one containing %q", joined, test.wantWarn)
 			}
 		})
+	}
+}
+
+func TestCredentialExpiryConstraints(t *testing.T) {
+	soon := &metav1.Time{Time: time.Now().Add(time.Minute)}
+	later := &metav1.Time{Time: time.Now().Add(time.Hour)}
+
+	expiring := newCredential("cred", "secret", nil)
+	expiring.Spec.ExpiresAt = soon
+
+	if err := CheckCredentialExpiry(expiring); err == nil {
+		t.Error("creating a credential that expires too soon accepted")
+	}
+
+	relabelled := expiring.DeepCopy()
+	relabelled.Labels = map[string]string{"cluster": "a"}
+
+	if err := CheckChangeConstraintsCouchbaseCredential(expiring, relabelled); err != nil {
+		t.Errorf("update leaving spec.expiresAt alone rejected: %v", err)
+	}
+
+	extended := expiring.DeepCopy()
+	extended.Spec.ExpiresAt = later
+
+	if err := CheckChangeConstraintsCouchbaseCredential(expiring, extended); err != nil {
+		t.Errorf("extending spec.expiresAt rejected: %v", err)
+	}
+
+	if err := CheckChangeConstraintsCouchbaseCredential(extended, expiring); err == nil {
+		t.Error("changing spec.expiresAt to too soon accepted")
 	}
 }
 
