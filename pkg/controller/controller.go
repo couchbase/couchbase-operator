@@ -391,6 +391,11 @@ func validateManagedResources(c *cluster.Cluster, clusterName string) []string {
 			"cluster", clusterName, "reason", err.Error())
 	}
 
+	for _, err := range validationrunner.ValidateUsersInAbeyance(c) {
+		log.Info("User cannot be applied yet; holding affected user, cluster reconciliation continues.",
+			"cluster", clusterName, "reason", err.Error())
+	}
+
 	// This runs before RunReconcile, so a resource marked during this cycle is
 	// also skipped during this cycle.
 	c.FlushUnreconcilable(context.Background())

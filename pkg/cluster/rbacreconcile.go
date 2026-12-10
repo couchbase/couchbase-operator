@@ -19,6 +19,7 @@ import (
 
 	couchbasev2 "github.com/couchbase/couchbase-operator/pkg/apis/couchbase/v2"
 	"github.com/couchbase/couchbase-operator/pkg/errors"
+	"github.com/couchbase/couchbase-operator/pkg/unreconcilable"
 	"github.com/couchbase/couchbase-operator/pkg/util/constants"
 	"github.com/couchbase/couchbase-operator/pkg/util/couchbaseutil"
 	"github.com/couchbase/couchbase-operator/pkg/util/k8sutil"
@@ -688,8 +689,10 @@ func (c *Cluster) generateUsers(groups []string) (map[string]couchbaseutil.User,
 			// This local map guards Couchbase-side user deletion, which is a
 			// separate concern from the skip itself, so it stays. It is just
 			// populated from the tracker now rather than from annotations.
+			// Deletion compares against Couchbase user IDs, so the map is keyed
+			// by spec.name (defaulted above) rather than metadata.name.
 			if c.unreconcilable.IsSkipped(couchbasev2.UserCRDResourceKind, subject.Name) {
-				unReconcilableUsers[subject.Name] = true
+				unReconcilableUsers[subject.Spec.Name] = true
 				continue
 			}
 
@@ -697,7 +700,13 @@ func (c *Cluster) generateUsers(groups []string) (map[string]couchbaseutil.User,
 			if !ok {
 				user, err = c.createAPIUserFromSubject(subject, atLeast80)
 				if err != nil {
-					return nil, nil, err
+					// Only this user is affected, so hold it back rather than
+					// failing RBAC reconciliation for every other user.
+					c.deferUserWithUnusableAuthSecret(subject, err)
+
+					unReconcilableUsers[subject.Spec.Name] = true
+
+					continue
 				}
 			}
 
@@ -732,6 +741,39 @@ func (c *Cluster) generateUsers(groups []string) (map[string]couchbaseutil.User,
 	}
 
 	return users, unReconcilableUsers, nil
+}
+
+// IsUnusableAuthSecret says why a local CouchbaseUser's spec.authSecret cannot
+// supply its password, or returns an empty string when it can.
+func (c *Cluster) IsUnusableAuthSecret(user *couchbasev2.CouchbaseUser) string {
+	secret, found := c.k8s.Secrets.Get(user.Spec.AuthSecret)
+	if !found {
+		return fmt.Sprintf("secret %s referenced by spec.authSecret does not exist", user.Spec.AuthSecret)
+	}
+
+	if _, ok := secret.Data[constants.AuthSecretPasswordKey]; !ok {
+		return fmt.Sprintf("secret %s referenced by spec.authSecret has no %s key", user.Spec.AuthSecret, constants.AuthSecretPasswordKey)
+	}
+
+	return ""
+}
+
+// deferUserWithUnusableAuthSecret holds back a local user whose password cannot
+// be read from its spec.authSecret, rather than failing RBAC reconciliation and
+// with it every other user. Being skipped also means an existing Couchbase user
+// is left alone rather than deleted.
+func (c *Cluster) deferUserWithUnusableAuthSecret(subject couchbasev2.CouchbaseUser, err error) {
+	message := c.IsUnusableAuthSecret(&subject)
+	if message == "" {
+		message = fmt.Sprintf("secret %s referenced by spec.authSecret cannot be used: %v", subject.Spec.AuthSecret, err)
+	}
+
+	c.log.Info("Deferring CouchbaseUser with unusable authentication secret", "cluster", c.namespacedName(), "user", subject.Name, "reason", message)
+
+	c.unreconcilable.Mark(unreconcilable.Ref{
+		Kind: couchbasev2.UserCRDResourceKind,
+		Name: subject.Name,
+	}, unreconcilable.ReasonDependencyMissing, message)
 }
 
 // reconcileUsers creates, edits, removes server users according to requested configuration.

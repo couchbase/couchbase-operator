@@ -3280,7 +3280,10 @@ func CheckConstraintsReplication(v *types.Validator, r *couchbasev2.CouchbaseRep
 }
 
 func CheckConstraintsCouchbaseUser(v *types.Validator, user *couchbasev2.CouchbaseUser) ([]string, error) {
-	var errs []error
+	var (
+		errs     []error
+		warnings []string
+	)
 
 	if checkAnnotationSkipValidation(user.Annotations) {
 		return nil, nil
@@ -3295,6 +3298,8 @@ func CheckConstraintsCouchbaseUser(v *types.Validator, user *couchbasev2.Couchba
 		if authSecretName == "" {
 			emsg := fmt.Sprintf("spec.authSecret for `%s` domain", domain)
 			errs = append(errs, errors.Required(emsg, user.Name, nil))
+		} else if warning := warnUnusableAuthSecret(v, user); warning != "" {
+			warnings = append(warnings, warning)
 		}
 	case couchbasev2.LDAPAuthDomain:
 		// authSecret not accepted for LDAP user
@@ -3319,12 +3324,42 @@ func CheckConstraintsCouchbaseUser(v *types.Validator, user *couchbasev2.Couchba
 		return nil, errors.CompositeValidationError(errs...)
 	}
 
-	warnings, err := validateCouchbaseUserNameConstraints(v, user)
+	nameWarnings, err := validateCouchbaseUserNameConstraints(v, user)
 	if err != nil {
 		return nil, err
 	}
 
-	return warnings, nil
+	return append(warnings, nameWarnings...), nil
+}
+
+// warnUnusableAuthSecret returns a warning when a local user's spec.authSecret
+// does not exist, or has no password in it.
+//
+// Resources applied together have no ordering, so the secret may simply not have
+// been created yet. The user is admitted, and the Operator marks it
+// Unreconcilable and holds it back until the secret is usable, without holding
+// up any other user.
+func warnUnusableAuthSecret(v *types.Validator, user *couchbasev2.CouchbaseUser) string {
+	if !v.Options.ValidateSecrets {
+		return ""
+	}
+
+	secret, found, err := v.Abstraction.GetSecret(user.Namespace, user.Spec.AuthSecret)
+	if err != nil {
+		// We couldn't read the secret, so we don't know whether it exists. This
+		// check is only advisory, so don't turn that into a rejection.
+		return ""
+	}
+
+	if !found {
+		return fmt.Sprintf("secret %s referenced by spec.authSecret for user `%s` does not exist, the user will not be reconciled until it is created", user.Spec.AuthSecret, user.Name)
+	}
+
+	if _, ok := secret.Data[constants.AuthSecretPasswordKey]; !ok {
+		return fmt.Sprintf("secret %s referenced by spec.authSecret for user `%s` has no %s key, the user will not be reconciled until it is added", user.Spec.AuthSecret, user.Name, constants.AuthSecretPasswordKey)
+	}
+
+	return ""
 }
 
 func checkPasswordAuthSecret(v *types.Validator, user *couchbasev2.CouchbaseUser) (string, error) {

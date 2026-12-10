@@ -567,6 +567,7 @@ func registerTests() {
 		framework.NewTestDef(TestUnreconcilableStaysSkippedAcrossCycles).WithTags(TagSuiteP0, TagFeatureReconcile),
 		framework.NewTestDef(TestUnreconcilableCausesNoGitOpsChurn).WithTags(TagSuiteP0, TagFeatureReconcile),
 		framework.NewTestDef(TestUnreconcilableXDCRReplicationDependencyMissing).WithTags(TagSuiteP0, TagFeatureReconcile),
+		framework.NewTestDef(TestUnreconcilableUserAuthSecretMissing).WithTags(TagSuiteP0, TagFeatureReconcile, TagFeatureRBAC),
 		framework.NewTestDef(TestBackupAndRestoreWormS3).WithTags(TagSuiteP0, TagFeatureBackup),
 		framework.NewTestDef(TestBackupAndRestoreWormGCP).WithTags(TagSuiteP0, TagFeatureBackup),
 		framework.NewTestDef(TestDisablingWormStartsANewRepositoryS3).WithTags(TagSuiteP0, TagFeatureBackup),

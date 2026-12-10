@@ -19,11 +19,13 @@ import (
 	couchbasev2 "github.com/couchbase/couchbase-operator/pkg/apis/couchbase/v2"
 	opconstants "github.com/couchbase/couchbase-operator/pkg/util/constants"
 	"github.com/couchbase/couchbase-operator/pkg/util/jsonpatch"
+	e2e_constants "github.com/couchbase/couchbase-operator/test/e2e/constants"
 	"github.com/couchbase/couchbase-operator/test/e2e/e2espec"
 	"github.com/couchbase/couchbase-operator/test/e2e/e2eutil"
 	"github.com/couchbase/couchbase-operator/test/e2e/framework"
 	"github.com/couchbase/couchbase-operator/test/e2e/types"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -51,6 +53,14 @@ const (
 	alderaanBucket = "alderaan"
 
 	kesselRunReplication = "kessel-run"
+
+	greedoUser = "greedo"
+
+	greedoSecret = "greedo-password"
+
+	chewieUser = "chewie"
+
+	chewieSecret = "chewie-password"
 )
 
 // skipDAC marks a resource so the admission controller will admit a spec it
@@ -462,4 +472,75 @@ func TestUnreconcilableXDCRReplicationDependencyMissing(t *testing.T) {
 	// And unlike the immutable-field case, XDCR errors are log-only. One broken
 	// replication must not drag the cluster into an error state.
 	e2eutil.MustWaitClusterStatusHealthy(t, kubernetes, sourceCluster, unreconcilableTimeout)
+}
+
+// TestUnreconcilableUserAuthSecretMissing covers a local user whose password
+// secret does not exist. The admission controller lets it through with a
+// warning, because the secret may simply not have been created yet. The Operator
+// used to fail RBAC reconciliation outright on every cycle, so no user bound
+// after it was ever created, and nothing outside the Operator log said why. Now
+// only that user is held back, marked Unreconcilable, until the secret exists.
+func TestUnreconcilableUserAuthSecretMissing(t *testing.T) {
+	f := framework.Global
+
+	kubernetes, cleanup := f.SetupTest(t)
+	defer cleanup()
+
+	cluster := e2eutil.MustNewClusterFromSpec(t, kubernetes, clusterOptions().WithEphemeralTopology(1).Generate(kubernetes))
+	e2eutil.MustWaitClusterStatusHealthy(t, kubernetes, cluster, unreconcilableTimeout)
+
+	// A valid user, created before anything goes wrong.
+	first, _, _ := mustCreateBoundUser(t, kubernetes)
+	e2eutil.MustWaitUntilUserExists(t, kubernetes, cluster, first, unreconcilableTimeout)
+
+	// A user whose secret does not exist, in a binding of its own. There is no
+	// skipDAC here, the admission controller has to admit it unaided.
+	greedo := e2espec.NewDefaultUser()
+	greedo.Name = greedoUser
+	greedo.Spec.AuthSecret = greedoSecret
+	greedo = e2eutil.MustNewUser(t, kubernetes, greedo)
+	e2eutil.MustNewRoleBinding(t, kubernetes, e2espec.NewRoleBinding(greedoUser, []string{greedoUser}, e2e_constants.ClusterRoleName))
+
+	// And another valid user, with a password secret of its own, bound after
+	// it. This is the one that used to never appear.
+	e2eutil.MustCreateSecret(t, kubernetes, newUserPasswordSecret(chewieSecret))
+
+	defer e2eutil.MustDeleteSecret(t, kubernetes, chewieSecret)
+
+	chewie := e2espec.NewDefaultUser()
+	chewie.Name = chewieUser
+	chewie.Spec.AuthSecret = chewieSecret
+	chewie = e2eutil.MustNewUser(t, kubernetes, chewie)
+	e2eutil.MustNewRoleBinding(t, kubernetes, e2espec.NewRoleBinding(chewieUser, []string{chewieUser}, e2e_constants.ClusterRoleName))
+
+	e2eutil.MustWaitUntilUserExists(t, kubernetes, cluster, chewie, unreconcilableTimeout)
+
+	greedoCondition := func() (*metav1.Condition, error) { return userCondition(kubernetes, greedo.Name, cluster.Name) }
+	held := conditionIs(greedoCondition, metav1.ConditionTrue, "DependencyMissing")
+
+	e2eutil.MustAssertFor(t, unreconcilableTimeout, held)
+	e2eutil.MustHoldFor(t, 3*requeueInterval, held)
+	e2eutil.MustWaitClusterStatusHealthy(t, kubernetes, cluster, unreconcilableTimeout)
+
+	// Create the missing secret, and the user comes up on its own.
+	e2eutil.MustCreateSecret(t, kubernetes, newUserPasswordSecret(greedoSecret))
+
+	defer e2eutil.MustDeleteSecret(t, kubernetes, greedoSecret)
+
+	e2eutil.MustWaitUntilUserExists(t, kubernetes, cluster, greedo, unreconcilableTimeout)
+	e2eutil.MustAssertFor(t, unreconcilableTimeout, conditionIs(greedoCondition, metav1.ConditionFalse, "Validated"))
+}
+
+// newUserPasswordSecret builds a CouchbaseUser password secret, as a user would
+// create it alongside the CouchbaseUser.
+func newUserPasswordSecret(name string) *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: name,
+		},
+		Type: corev1.SecretTypeOpaque,
+		Data: map[string][]byte{
+			opconstants.AuthSecretPasswordKey: []byte(e2e_constants.CbClusterPassword),
+		},
+	}
 }

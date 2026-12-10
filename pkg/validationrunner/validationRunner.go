@@ -34,6 +34,7 @@ import (
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 type bucketNamer struct {
@@ -866,6 +867,57 @@ func ValidateBucketsInAbeyance(currentCluster *cluster.Cluster) []error {
 	errs = append(errs, rv.holdBucketsBelowMinReplicas(cbCluster)...)
 	errs = append(errs, rv.holdBucketsMissingEncryptionKeys(cbCluster)...)
 	errs = append(errs, rv.holdBucketsMissingCredentials(cbCluster)...)
+
+	return errs
+}
+
+// ValidateUsersInAbeyance holds the local users, selected by the cluster's RBAC,
+// whose spec.authSecret cannot supply a password yet.
+//
+// The secret may simply not have been created yet, since resources applied
+// together have no ordering, or it may have been deleted. That only affects the
+// one user, so it is marked here, before the conditions are flushed, and RBAC
+// reconciliation skips it without holding up any other user.
+func ValidateUsersInAbeyance(currentCluster *cluster.Cluster) []error {
+	cbCluster := currentCluster.GetCouchbaseCluster()
+
+	if cbCluster.Spec.Paused || !cbCluster.Spec.Security.RBAC.Managed {
+		return nil
+	}
+
+	selector := labels.Everything()
+
+	if cbCluster.Spec.Security.RBAC.Selector != nil {
+		s, err := metav1.LabelSelectorAsSelector(cbCluster.Spec.Security.RBAC.Selector)
+		if err != nil {
+			return []error{err}
+		}
+
+		selector = s
+	}
+
+	var errs []error
+
+	for _, user := range currentCluster.GetK8sClient().CouchbaseUsers.List() {
+		// An empty authSecret is a constraint failure, and is marked as one.
+		if user.Spec.AuthDomain != couchbasev2.InternalAuthDomain || user.Spec.AuthSecret == "" {
+			continue
+		}
+
+		if !selector.Matches(labels.Set(user.Labels)) {
+			continue
+		}
+
+		message := currentCluster.IsUnusableAuthSecret(user)
+		if message == "" {
+			continue
+		}
+
+		currentCluster.Unreconcilable().Mark(unreconcilable.Ref{Kind: couchbasev2.UserCRDResourceKind, Name: user.Name},
+			unreconcilable.ReasonDependencyMissing, message)
+
+		errs = append(errs, fmt.Errorf("couchbaseusers.couchbase.com/%s: %s", user.Name, message))
+	}
 
 	return errs
 }

@@ -2987,3 +2987,108 @@ func TestCheckChangeConstraintsHibernate(t *testing.T) {
 		}
 	})
 }
+
+// TestCheckConstraintsCouchbaseUserUnusableAuthSecret checks that a local user
+// whose password secret does not exist yet, or has no password in it, is
+// admitted with a warning. Resources applied together have no ordering, and the
+// Operator holds such a user back by itself without blocking any other user.
+// The user is selected by an RBAC-managed cluster with no password policy,
+// which is exactly the setup where this used to be admitted in silence.
+func TestCheckConstraintsCouchbaseUserUnusableAuthSecret(t *testing.T) {
+	const (
+		namespace  = "default"
+		secretName = "user-password"
+	)
+
+	cluster := &couchbasev2.CouchbaseCluster{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "cluster",
+			Namespace: namespace,
+		},
+		Spec: couchbasev2.ClusterSpec{
+			Image: "couchbase/server:8.0.4",
+			Security: couchbasev2.CouchbaseClusterSecuritySpec{
+				RBAC: couchbasev2.RBAC{
+					Managed: true,
+				},
+			},
+		},
+	}
+
+	user := &couchbasev2.CouchbaseUser{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "user",
+			Namespace: namespace,
+		},
+		Spec: couchbasev2.CouchbaseUserSpec{
+			AuthDomain: couchbasev2.InternalAuthDomain,
+			AuthSecret: secretName,
+		},
+	}
+
+	newSecret := func(data map[string][]byte) *v1.Secret {
+		return &v1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      secretName,
+				Namespace: namespace,
+			},
+			Data: data,
+		}
+	}
+
+	testcases := []struct {
+		name            string
+		secret          runtime.Object
+		validateSecrets bool
+		expectedWarning string
+	}{
+		{
+			name:            "missing secret is admitted with a warning",
+			secret:          nil,
+			validateSecrets: true,
+			expectedWarning: "secret user-password referenced by spec.authSecret for user `user` does not exist",
+		},
+		{
+			name:            "secret without a password is admitted with a warning",
+			secret:          newSecret(map[string][]byte{"username": []byte("user")}),
+			validateSecrets: true,
+			expectedWarning: "secret user-password referenced by spec.authSecret for user `user` has no password key",
+		},
+		{
+			name:            "existing secret is admitted without a warning",
+			secret:          newSecret(map[string][]byte{constants.AuthSecretPasswordKey: []byte("password")}),
+			validateSecrets: true,
+		},
+		{
+			name:            "secret validation disabled skips the check entirely",
+			secret:          nil,
+			validateSecrets: false,
+		},
+	}
+
+	for _, testcase := range testcases {
+		t.Run(testcase.name, func(t *testing.T) {
+			var objects []runtime.Object
+			if testcase.secret != nil {
+				objects = append(objects, testcase.secret)
+			}
+
+			v := types.New(k8sfake.NewSimpleClientset(objects...), couchbasefake.NewSimpleClientset(cluster.DeepCopy()),
+				&types.ValidatorOptions{ValidateSecrets: testcase.validateSecrets})
+
+			warnings, err := CheckConstraintsCouchbaseUser(v, user.DeepCopy())
+			if err != nil {
+				t.Fatalf("expected the user to be admitted but got: %s", err.Error())
+			}
+
+			joinedWarnings := strings.Join(warnings, "; ")
+
+			switch {
+			case testcase.expectedWarning == "" && len(warnings) != 0:
+				t.Errorf("expected no warnings but got: %s", joinedWarnings)
+			case testcase.expectedWarning != "" && !strings.Contains(joinedWarnings, testcase.expectedWarning):
+				t.Errorf("expected warning containing %q but got %q", testcase.expectedWarning, joinedWarnings)
+			}
+		})
+	}
+}
