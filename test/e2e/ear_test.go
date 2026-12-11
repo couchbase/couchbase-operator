@@ -1184,6 +1184,65 @@ func TestGCPKeyCredentialsProjected(t *testing.T) {
 	mustNotHaveKeyTestFailedEvent(t, kubernetes, cluster, "no such file or directory")
 }
 
+// TestAzureKeyHeldBack checks an Azure key reaches the server with the logins
+// it asks for. The cluster has no Azure login set up, so the server's test
+// fails and the key is held back.
+func TestAzureKeyHeldBack(t *testing.T) {
+	f := framework.Global
+
+	kubernetes, cleanup := f.SetupTest(t)
+	defer cleanup()
+
+	framework.Requires(t, kubernetes).AtLeastVersion("8.5.0")
+
+	cluster, key := mustCreateHeldBackKeyCluster(t, kubernetes, func() *couchbasev2.CouchbaseEncryptionKey {
+		key := &couchbasev2.CouchbaseEncryptionKey{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "azure",
+			},
+			Spec: couchbasev2.CouchbaseEncryptionKeySpec{
+				KeyType: couchbasev2.CouchbaseEncryptionKeyTypeAzure,
+				AzureKey: &couchbasev2.CouchbaseEncryptionKeyAzure{
+					KeyURL:           "https://test.vault.azure.net/keys/key",
+					CredentialsChain: []couchbasev2.CouchbaseEncryptionKeyAzureLogin{couchbasev2.AzureLoginEnvironment},
+				},
+				Usage: &couchbasev2.CouchbaseEncryptionKeyUsage{
+					AllBuckets: true,
+				},
+			},
+		}
+
+		key, err := kubernetes.CRClient.CouchbaseV2().CouchbaseEncryptionKeys(kubernetes.Namespace).Create(context.TODO(), key, metav1.CreateOptions{})
+		if err != nil {
+			e2eutil.Die(t, fmt.Errorf("failed to create encryption key: %w", err))
+		}
+
+		return key
+	})
+
+	// The server only looks for AZURE_TENANT_ID when it was told to use the
+	// environment login, so this shows our choice reached it.
+	err := retryutil.RetryFor(time.Minute, func() error {
+		events, err := kubernetes.KubeClient.CoreV1().Events(kubernetes.Namespace).List(context.Background(), metav1.ListOptions{
+			FieldSelector: "involvedObject.name=" + cluster.Name + ",reason=" + k8sutil.EventReasonEncryptionKeyTestFailed,
+		})
+		if err != nil {
+			return err
+		}
+
+		for _, event := range events.Items {
+			if strings.Contains(event.Message, key.Name) && strings.Contains(event.Message, "AZURE_TENANT_ID") {
+				return nil
+			}
+		}
+
+		return fmt.Errorf("no key test failure about AZURE_TENANT_ID for key %s", key.Name)
+	})
+	if err != nil {
+		e2eutil.Die(t, err)
+	}
+}
+
 // mustCheckKMIPClientFiles checks the pod has the secret's client key and certificate.
 func mustCheckKMIPClientFiles(t *testing.T, kubernetes *types.Cluster, cluster *couchbasev2.CouchbaseCluster, secret *corev1.Secret) {
 	podName := couchbaseutil.CreateMemberName(cluster.Name, 0)

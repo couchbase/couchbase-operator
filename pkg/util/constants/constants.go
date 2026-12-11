@@ -317,6 +317,10 @@ const (
 	// MinimumVersionForGCPEncryptionKey is the first Couchbase Server version that
 	// can use keys kept in Google Cloud KMS.
 	MinimumVersionForGCPEncryptionKey = "8.5.0"
+
+	// MinimumVersionForAzureEncryptionKey is the first Couchbase Server version that
+	// can use keys kept in Azure Key Vault.
+	MinimumVersionForAzureEncryptionKey = "8.5.0"
 )
 
 const (

@@ -170,6 +170,14 @@ func TestCredentialsFor(t *testing.T) {
 			wantPaths:   map[string]string{"credentialsFile": mountDir + "gcp-credentials.json"},
 			wantSpecRef: "spec.gcpKey.credentialsSecret",
 		},
+		{
+			// Azure logs in with the pod's own settings, so no files are copied.
+			name: "Azure reads nothing",
+			spec: couchbasev2.CouchbaseEncryptionKeySpec{
+				KeyType:  couchbasev2.CouchbaseEncryptionKeyTypeAzure,
+				AzureKey: &couchbasev2.CouchbaseEncryptionKeyAzure{KeyURL: "https://test.vault.azure.net/keys/key"},
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -248,6 +256,7 @@ func TestMinimumServerVersionForKeyType(t *testing.T) {
 		couchbasev2.CouchbaseEncryptionKeyTypeKMIP:          "8.0.0",
 		couchbasev2.CouchbaseEncryptionKeyTypeVault:         "8.5.0",
 		couchbasev2.CouchbaseEncryptionKeyTypeGCP:           "8.5.0",
+		couchbasev2.CouchbaseEncryptionKeyTypeAzure:         "8.5.0",
 	}
 
 	for keyType, want := range cases {

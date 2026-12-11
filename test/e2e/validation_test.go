@@ -6679,6 +6679,75 @@ func TestValidationGCPEncryptionKeyUpdate(t *testing.T) {
 	runValidationTest(t, testDefs, validationContext{operation: operationApply, validationFile: "validation-85.yaml"})
 }
 
+// TestValidationAzureEncryptionKeyCreate checks admission rejects an Azure key
+// that is missing settings or has bad ones.
+func TestValidationAzureEncryptionKeyCreate(t *testing.T) {
+	testDefs := []testDef{
+		{
+			name:           "TestAzureEncryptionKeyMissingSettings",
+			mutations:      patchMap{"azure": jsonpatch.NewPatchSet().Remove("/spec/azureKey")},
+			shouldFail:     true,
+			expectedErrors: []string{"spec.azureKey is required when spec.keyType is Azure"},
+		},
+		{
+			name:           "TestAzureEncryptionKeyVersionAddress",
+			mutations:      patchMap{"azure": jsonpatch.NewPatchSet().Replace("/spec/azureKey/keyURL", "https://test.vault.azure.net/keys/key/1")},
+			shouldFail:     true,
+			expectedErrors: []string{"spec.azureKey.keyURL"},
+		},
+		{
+			name:           "TestAzureEncryptionKeyUnknownLogin",
+			mutations:      patchMap{"azure": jsonpatch.NewPatchSet().Add("/spec/azureKey/credentialsChain", []string{"azureCli"})},
+			shouldFail:     true,
+			expectedErrors: []string{"spec.azureKey.credentialsChain"},
+		},
+		{
+			name:           "TestAzureEncryptionKeySameLoginTwice",
+			mutations:      patchMap{"azure": jsonpatch.NewPatchSet().Add("/spec/azureKey/credentialsChain", []string{"managedIdentity", "managedIdentity"})},
+			shouldFail:     true,
+			expectedErrors: []string{"Duplicate value"},
+		},
+		{
+			name:       "TestAzureEncryptionKeyValid",
+			mutations:  patchMap{"azure": jsonpatch.NewPatchSet()},
+			shouldFail: false,
+		},
+	}
+
+	runValidationTest(t, testDefs, validationContext{operation: operationCreate, validationFile: "validation-85.yaml"})
+}
+
+// TestValidationAzureEncryptionKeyUpdate checks an Azure key's address and lock
+// type can't change, but its logins and timeout can.
+func TestValidationAzureEncryptionKeyUpdate(t *testing.T) {
+	testDefs := []testDef{
+		{
+			name:           "TestAzureEncryptionKeyChangeAddress",
+			mutations:      patchMap{"azure": jsonpatch.NewPatchSet().Replace("/spec/azureKey/keyURL", "https://test.vault.azure.net/keys/other")},
+			shouldFail:     true,
+			expectedErrors: []string{"azure keyURL cannot be changed"},
+		},
+		{
+			name:           "TestAzureEncryptionKeyChangeAlgorithm",
+			mutations:      patchMap{"azure": jsonpatch.NewPatchSet().Replace("/spec/azureKey/encryptionAlgorithm", "A256GCM")},
+			shouldFail:     true,
+			expectedErrors: []string{"azure encryptionAlgorithm cannot be changed"},
+		},
+		{
+			name:       "TestAzureEncryptionKeyChangeLogins",
+			mutations:  patchMap{"azure": jsonpatch.NewPatchSet().Add("/spec/azureKey/credentialsChain", []string{"workloadIdentity"})},
+			shouldFail: false,
+		},
+		{
+			name:       "TestAzureEncryptionKeyChangeTimeout",
+			mutations:  patchMap{"azure": jsonpatch.NewPatchSet().Replace("/spec/azureKey/timeoutInMs", 60000)},
+			shouldFail: false,
+		},
+	}
+
+	runValidationTest(t, testDefs, validationContext{operation: operationApply, validationFile: "validation-85.yaml"})
+}
+
 func TestValidationEncryptionAtRest(t *testing.T) {
 	testDefs := []testDef{
 		{

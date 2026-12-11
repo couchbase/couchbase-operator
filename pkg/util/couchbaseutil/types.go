@@ -2678,6 +2678,8 @@ const (
 	EncryptionKeyTypeHashiCorpVault EncryptionKeyType = "hashikms-key"
 	// EncryptionKeyTypeGCPKMS is the server's name for a key kept in Google Cloud KMS.
 	EncryptionKeyTypeGCPKMS EncryptionKeyType = "gcpkms-symmetric-key"
+	// EncryptionKeyTypeAzureKMS is the server's name for a key kept in Azure Key Vault.
+	EncryptionKeyTypeAzureKMS EncryptionKeyType = "azurekms-key"
 )
 
 // Common encryption key usage patterns.
@@ -2718,6 +2720,7 @@ type EncryptionKey struct {
 	KMIP          *KMIPKeyData          `json:"-"`
 	Vault         *VaultKeyData         `json:"-"`
 	GCP           *GCPKeyData           `json:"-"`
+	Azure         *AzureKeyData         `json:"-"`
 }
 
 type EncryptionKeyList []EncryptionKeyInfo
@@ -2856,6 +2859,8 @@ func (e EncryptionKey) MarshalJSON() ([]byte, error) {
 		key.Data = e.Vault
 	case EncryptionKeyTypeGCPKMS:
 		key.Data = e.GCP
+	case EncryptionKeyTypeAzureKMS:
+		key.Data = e.Azure
 	}
 
 	return json.Marshal(key)
@@ -2888,6 +2893,8 @@ func (e *EncryptionKeyInfo) UnmarshalJSON(data []byte) error {
 		err = json.Unmarshal(temp.Data, &e.Vault)
 	case EncryptionKeyTypeGCPKMS:
 		err = json.Unmarshal(temp.Data, &e.GCP)
+	case EncryptionKeyTypeAzureKMS:
+		err = json.Unmarshal(temp.Data, &e.Azure)
 	}
 
 	if err != nil {
@@ -2944,6 +2951,18 @@ type GCPKeyData struct {
 	KeyResourceID   string `json:"keyResourceId"`
 	CredentialsFile string `json:"credentialsFile,omitempty"`
 	ReqTimeoutMs    int    `json:"reqTimeoutMs,omitempty"`
+}
+
+// AzureDefaultCredentialsChain tells the server to try every way of logging in to Azure.
+const AzureDefaultCredentialsChain = "defaultCredentialsChain"
+
+// AzureKeyData holds the settings the server needs for a key kept in Azure Key Vault.
+// CredentialsChain is a comma separated list, for example "workloadIdentity,managedIdentity".
+type AzureKeyData struct {
+	KeyURL              string `json:"keyURL"`
+	EncryptionAlgorithm string `json:"encryptionAlgorithm"`
+	CredentialsChain    string `json:"credentialsChain"`
+	ReqTimeoutMs        int    `json:"reqTimeoutMs,omitempty"`
 }
 
 // TLSClientData holds the client TLS values the server needs for a key type

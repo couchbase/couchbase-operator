@@ -1401,3 +1401,62 @@ func TestGCPEncryptionKeyJSON(t *testing.T) {
 		})
 	}
 }
+
+// TestAzureEncryptionKeyJSON checks an Azure key is sent in the server's format,
+// and that what the server sends back matches what we sent, so the key is not
+// updated again and again.
+func TestAzureEncryptionKeyJSON(t *testing.T) {
+	cases := []struct {
+		name     string
+		chain    string
+		sent     string
+		returned string
+	}{
+		{
+			name:     "chosen logins",
+			chain:    "workloadIdentity,managedIdentity",
+			sent:     `{"type":"azurekms-key","name":"azure","usage":["config-encryption"],"data":{"keyURL":"https://test.vault.azure.net/keys/key","encryptionAlgorithm":"RSAOAEP256","credentialsChain":"workloadIdentity,managedIdentity","reqTimeoutMs":30000}}`,
+			returned: `{"data":{"reqTimeoutMs":30000,"keyURL":"https://test.vault.azure.net/keys/key","encryptionAlgorithm":"RSAOAEP256","credentialsChain":"workloadIdentity,managedIdentity","storedKeyIds":[{"id":"key1","creationDateTime":"2026-12-10T00:00:00Z"}]},"id":0,"name":"azure","type":"azurekms-key","usage":["config-encryption"],"creationDateTime":"2026-12-10T00:00:00Z"}`,
+		},
+		{
+			name:     "default logins",
+			chain:    "defaultCredentialsChain",
+			sent:     `{"type":"azurekms-key","name":"azure","usage":["config-encryption"],"data":{"keyURL":"https://test.vault.azure.net/keys/key","encryptionAlgorithm":"RSAOAEP256","credentialsChain":"defaultCredentialsChain","reqTimeoutMs":30000}}`,
+			returned: `{"data":{"reqTimeoutMs":30000,"keyURL":"https://test.vault.azure.net/keys/key","encryptionAlgorithm":"RSAOAEP256","credentialsChain":"defaultCredentialsChain","storedKeyIds":[{"id":"key1","creationDateTime":"2026-12-10T00:00:00Z"}]},"id":0,"name":"azure","type":"azurekms-key","usage":["config-encryption"],"creationDateTime":"2026-12-10T00:00:00Z"}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			key := EncryptionKey{
+				Name:  "azure",
+				Usage: []string{"config-encryption"},
+				Type:  EncryptionKeyTypeAzureKMS,
+				Azure: &AzureKeyData{
+					KeyURL:              "https://test.vault.azure.net/keys/key",
+					EncryptionAlgorithm: "RSAOAEP256",
+					CredentialsChain:    tc.chain,
+					ReqTimeoutMs:        30000,
+				},
+			}
+
+			sent, err := json.Marshal(key)
+			if err != nil {
+				t.Fatalf("Error marshalling azure key: %v", err)
+			}
+
+			if string(sent) != tc.sent {
+				t.Errorf("Expected: %s - Got: %s", tc.sent, string(sent))
+			}
+
+			var returned EncryptionKeyInfo
+			if err := json.Unmarshal([]byte(tc.returned), &returned); err != nil {
+				t.Fatalf("Error unmarshalling azure key: %v", err)
+			}
+
+			if !reflect.DeepEqual(key, returned.EncryptionKey) {
+				t.Errorf("Expected the key read back to match what we sent\nsent:     %+v\nreturned: %+v", *key.Azure, *returned.Azure)
+			}
+		})
+	}
+}

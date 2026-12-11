@@ -6310,6 +6310,10 @@ func CheckConstraintsEncryptionKey(v *types.Validator, key *couchbasev2.Couchbas
 		errs = append(errs, fmt.Errorf("spec.gcpKey is required when spec.keyType is GCP"))
 	}
 
+	if key.Spec.KeyType == couchbasev2.CouchbaseEncryptionKeyTypeAzure && key.Spec.AzureKey == nil {
+		errs = append(errs, fmt.Errorf("spec.azureKey is required when spec.keyType is Azure"))
+	}
+
 	// Every Secret value the key type reads must exist (earutil.CredentialsFor).
 	errs = append(errs, validateKeyCredentials(v, key)...)
 
@@ -7618,6 +7622,17 @@ func CheckImmutableFieldsEncryptionKey(prev, current *couchbasev2.CouchbaseEncry
 	if current.Spec.KeyType == couchbasev2.CouchbaseEncryptionKeyTypeGCP && current.Spec.GCPKey != nil && prev.Spec.GCPKey != nil {
 		if current.Spec.GCPKey.KeyResourceID != prev.Spec.GCPKey.KeyResourceID {
 			return fmt.Errorf("gcp keyResourceId cannot be changed")
+		}
+	}
+
+	// Couchbase Server won't let the key address or lock type change once the key exists.
+	if current.Spec.KeyType == couchbasev2.CouchbaseEncryptionKeyTypeAzure && current.Spec.AzureKey != nil && prev.Spec.AzureKey != nil {
+		if current.Spec.AzureKey.KeyURL != prev.Spec.AzureKey.KeyURL {
+			return fmt.Errorf("azure keyURL cannot be changed")
+		}
+
+		if current.Spec.AzureKey.EncryptionAlgorithm != prev.Spec.AzureKey.EncryptionAlgorithm {
+			return fmt.Errorf("azure encryptionAlgorithm cannot be changed")
 		}
 	}
 

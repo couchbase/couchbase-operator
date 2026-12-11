@@ -114,3 +114,12 @@ spec:
   keyType: GCP
   gcpKey:
     keyResourceId: projects/test/locations/global/keyRings/ring/cryptoKeys/key
+---
+apiVersion: couchbase.com/v2
+kind: CouchbaseEncryptionKey
+metadata:
+  name: azure
+spec:
+  keyType: Azure
+  azureKey:
+    keyURL: https://test.vault.azure.net/keys/key

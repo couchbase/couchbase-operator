@@ -986,3 +986,29 @@ func TestGCPKeyData(t *testing.T) {
 
 	assert.Equal(t, "/opt/couchbase/var/lib/couchbase/key/gcp-credentials.json", data.CredentialsFile)
 }
+
+// TestAzureKeyData checks an Azure key's settings are sent to the server as
+// written, with the logins joined into one list, or the default when none are given.
+func TestAzureKeyData(t *testing.T) {
+	azure := &couchbasev2.CouchbaseEncryptionKeyAzure{
+		KeyURL:              "https://test.vault.azure.net/keys/key",
+		EncryptionAlgorithm: "RSAOAEP256",
+		TimeoutInMs:         30000,
+	}
+
+	data := azureKeyData(azure)
+
+	assert.Equal(t, "https://test.vault.azure.net/keys/key", data.KeyURL)
+	assert.Equal(t, "RSAOAEP256", data.EncryptionAlgorithm)
+	assert.Equal(t, 30000, data.ReqTimeoutMs)
+	assert.Equal(t, "defaultCredentialsChain", data.CredentialsChain)
+
+	azure.CredentialsChain = []couchbasev2.CouchbaseEncryptionKeyAzureLogin{
+		couchbasev2.AzureLoginWorkloadIdentity,
+		couchbasev2.AzureLoginManagedIdentity,
+	}
+
+	data = azureKeyData(azure)
+
+	assert.Equal(t, "workloadIdentity,managedIdentity", data.CredentialsChain)
+}

@@ -3486,3 +3486,47 @@ func TestCheckImmutableFieldsGCPKey(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckImmutableFieldsAzureKey checks an Azure key's address and lock type
+// can't change, but its logins and timeout can.
+func TestCheckImmutableFieldsAzureKey(t *testing.T) {
+	azureKey := func(change func(*couchbasev2.CouchbaseEncryptionKeyAzure)) *couchbasev2.CouchbaseEncryptionKey {
+		azure := &couchbasev2.CouchbaseEncryptionKeyAzure{
+			KeyURL:              "https://test.vault.azure.net/keys/key",
+			EncryptionAlgorithm: "RSAOAEP256",
+			TimeoutInMs:         30000,
+		}
+		change(azure)
+
+		return &couchbasev2.CouchbaseEncryptionKey{
+			Spec: couchbasev2.CouchbaseEncryptionKeySpec{
+				KeyType:  couchbasev2.CouchbaseEncryptionKeyTypeAzure,
+				AzureKey: azure,
+			},
+		}
+	}
+
+	prev := azureKey(func(*couchbasev2.CouchbaseEncryptionKeyAzure) {})
+	other := "https://test.vault.azure.net/keys/other"
+	logins := []couchbasev2.CouchbaseEncryptionKeyAzureLogin{couchbasev2.AzureLoginManagedIdentity}
+
+	cases := []struct {
+		name    string
+		change  func(*couchbasev2.CouchbaseEncryptionKeyAzure)
+		wantErr bool
+	}{
+		{name: "new address", change: func(a *couchbasev2.CouchbaseEncryptionKeyAzure) { a.KeyURL = other }, wantErr: true},
+		{name: "new lock type", change: func(a *couchbasev2.CouchbaseEncryptionKeyAzure) { a.EncryptionAlgorithm = "A256GCM" }, wantErr: true},
+		{name: "new logins", change: func(a *couchbasev2.CouchbaseEncryptionKeyAzure) { a.CredentialsChain = logins }, wantErr: false},
+		{name: "new timeout", change: func(a *couchbasev2.CouchbaseEncryptionKeyAzure) { a.TimeoutInMs = 5000 }, wantErr: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckImmutableFieldsEncryptionKey(prev, azureKey(tc.change))
+			if tc.wantErr != (err != nil) {
+				t.Errorf("expected error %t, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}

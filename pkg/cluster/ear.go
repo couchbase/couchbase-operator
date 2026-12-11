@@ -1160,6 +1160,29 @@ func gcpKeyData(gcp *couchbasev2.CouchbaseEncryptionKeyGCP) *couchbaseutil.GCPKe
 	return data
 }
 
+// azureKeyData turns an Azure key's settings into what the server needs. The
+// ways to log in are sent as one comma separated list, or as the default list
+// when none are given.
+func azureKeyData(azure *couchbasev2.CouchbaseEncryptionKeyAzure) *couchbaseutil.AzureKeyData {
+	chain := couchbaseutil.AzureDefaultCredentialsChain
+
+	if len(azure.CredentialsChain) > 0 {
+		logins := make([]string, len(azure.CredentialsChain))
+		for i, login := range azure.CredentialsChain {
+			logins[i] = string(login)
+		}
+
+		chain = strings.Join(logins, ",")
+	}
+
+	return &couchbaseutil.AzureKeyData{
+		KeyURL:              azure.KeyURL,
+		EncryptionAlgorithm: azure.EncryptionAlgorithm,
+		CredentialsChain:    chain,
+		ReqTimeoutMs:        azure.TimeoutInMs,
+	}
+}
+
 func (c *Cluster) convertEncryptionKey(key *couchbasev2.CouchbaseEncryptionKey, currentKeys *couchbaseutil.EncryptionKeyList, updateActualKeys func() error) (*couchbaseutil.EncryptionKey, error) {
 	encryptionKey := &couchbaseutil.EncryptionKey{
 		Name:  key.Name,
@@ -1186,6 +1209,9 @@ func (c *Cluster) convertEncryptionKey(key *couchbasev2.CouchbaseEncryptionKey, 
 	case couchbasev2.CouchbaseEncryptionKeyTypeGCP:
 		encryptionKey.Type = couchbaseutil.EncryptionKeyTypeGCPKMS
 		encryptionKey.GCP = gcpKeyData(key.Spec.GCPKey)
+	case couchbasev2.CouchbaseEncryptionKeyTypeAzure:
+		encryptionKey.Type = couchbaseutil.EncryptionKeyTypeAzureKMS
+		encryptionKey.Azure = azureKeyData(key.Spec.AzureKey)
 	default:
 		return nil, errors.ErrUnsupportedEncryptionKeyType
 	}
