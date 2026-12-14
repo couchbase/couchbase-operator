@@ -19,6 +19,7 @@ import (
 
 	couchbasev2 "github.com/couchbase/couchbase-operator/pkg/apis/couchbase/v2"
 	"github.com/couchbase/couchbase-operator/pkg/util/constants"
+	"github.com/couchbase/couchbase-operator/pkg/util/couchbaseutil"
 )
 
 func TestCouchbaseVersion(t *testing.T) {
@@ -382,5 +383,67 @@ func TestPreferDualStackSatisfied(t *testing.T) {
 		if got := preferDualStackSatisfied(test.current, test.requested); got != test.want {
 			t.Errorf("%s: expected %v, got %v", test.name, test.want, got)
 		}
+	}
+}
+
+func TestDNSAnnotations(t *testing.T) {
+	tests := []struct {
+		name        string
+		dns         *couchbasev2.DNS
+		consoleName string
+		podName     string
+	}{
+		{
+			name:        "domain set writes both keys",
+			dns:         &couchbasev2.DNS{Domain: "example.com"},
+			consoleName: "console.example.com",
+			podName:     "pod1.example.com",
+		},
+		{
+			name: "no domain writes no keys",
+		},
+	}
+
+	keys := []string{constants.DNSAnnotation, constants.LegacyDNSAnnotation}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cluster := &couchbasev2.CouchbaseCluster{
+				ObjectMeta: v12.ObjectMeta{Name: "cb", Namespace: "default"},
+				Spec: couchbasev2.ClusterSpec{
+					Networking: couchbasev2.CouchbaseClusterNetworkingSpec{DNS: tc.dns},
+					Servers:    []couchbasev2.ServerConfig{{Name: "all", Size: 1}},
+				},
+			}
+
+			member := couchbaseutil.NewMember("default", "cb", "pod1", "8.0.0", "all", false, "")
+
+			podService, err := generateExposedService(member, cluster)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			services := []struct {
+				service *v1.Service
+				want    string
+			}{
+				{service: generateConsoleService(cluster), want: tc.consoleName},
+				{service: podService, want: tc.podName},
+			}
+
+			for _, s := range services {
+				for _, key := range keys {
+					got, ok := s.service.Annotations[key]
+
+					if tc.dns == nil && ok {
+						t.Errorf("service %s has %s but no DNS domain is set", s.service.Name, key)
+					}
+
+					if tc.dns != nil && got != s.want {
+						t.Errorf("service %s %s: expected %q, got %q", s.service.Name, key, s.want, got)
+					}
+				}
+			}
+		})
 	}
 }

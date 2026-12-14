@@ -202,7 +202,11 @@ const (
 	AzureTopologyLabel = "topology.disk.csi.azure.com/zone"
 
 	// Used to annotate services with names which will get syncronized to a cloud DNS provider.
-	DNSAnnotation = "external-dns.alpha.kubernetes.io/hostname"
+	// New ExternalDNS (0.22 and later) only reads DNSAnnotation.
+	// Old ExternalDNS only reads LegacyDNSAnnotation, so we write both for now.
+	// We will remove LegacyDNSAnnotation in a later release.
+	DNSAnnotation       = "external-dns.kubernetes.io/hostname"
+	LegacyDNSAnnotation = "external-dns.alpha.kubernetes.io/hostname"
 
 	CouchbaseContainerName       = "couchbase-server"
 	CouchbaseTLSVolumeName       = "couchbase-server-tls"

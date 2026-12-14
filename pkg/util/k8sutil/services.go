@@ -743,6 +743,7 @@ func generateConsoleService(cluster *couchbasev2.CouchbaseCluster) *v1.Service {
 		}
 
 		service.Annotations[constants.DNSAnnotation] = dnsAdminConsoleName(cluster)
+		service.Annotations[constants.LegacyDNSAnnotation] = dnsAdminConsoleName(cluster)
 	}
 
 	// Also set the external traffic policy to Local which means the load balancer is
@@ -1355,6 +1356,7 @@ func generateExposedService(member couchbaseutil.Member, cluster *couchbasev2.Co
 		}
 
 		service.Annotations[constants.DNSAnnotation] = GetDNSName(cluster, member.Name())
+		service.Annotations[constants.LegacyDNSAnnotation] = GetDNSName(cluster, member.Name())
 	}
 
 	// Enforce that traffic has to come directly to the k8s node avoiding the

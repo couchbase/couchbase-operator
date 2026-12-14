@@ -409,13 +409,15 @@ func CheckForDNSServiceAnnotations(k8s *types.Cluster, couchbase *couchbasev2.Co
 		}
 
 		for _, service := range services.Items {
-			annotation, ok := service.Annotations[constants.DNSAnnotation]
-			if !ok {
-				return fmt.Errorf("ddns annotation missing on service %s", service.Name)
-			}
+			for _, key := range []string{constants.DNSAnnotation, constants.LegacyDNSAnnotation} {
+				annotation, ok := service.Annotations[key]
+				if !ok {
+					return fmt.Errorf("ddns annotation %s missing on service %s", key, service.Name)
+				}
 
-			if !strings.HasSuffix(annotation, domain) {
-				return fmt.Errorf("service %s annotation %s does not contain the suffix %s", service.Name, annotation, domain)
+				if !strings.HasSuffix(annotation, domain) {
+					return fmt.Errorf("service %s annotation %s does not contain the suffix %s", service.Name, annotation, domain)
+				}
 			}
 		}
 
@@ -465,13 +467,15 @@ func CheckForDNSAdminAnnotation(k8s *types.Cluster, couchbase *couchbasev2.Couch
 			return err
 		}
 
-		annotation, ok := service.Annotations[constants.DNSAnnotation]
-		if !ok {
-			return fmt.Errorf("ddns annotation missing on service %s", service.Name)
-		}
+		for _, key := range []string{constants.DNSAnnotation, constants.LegacyDNSAnnotation} {
+			annotation, ok := service.Annotations[key]
+			if !ok {
+				return fmt.Errorf("ddns annotation %s missing on service %s", key, service.Name)
+			}
 
-		if !strings.HasSuffix(annotation, domain) {
-			return fmt.Errorf("service %s annotation %s does not contain the suffix %s", service.Name, annotation, domain)
+			if !strings.HasSuffix(annotation, domain) {
+				return fmt.Errorf("service %s annotation %s does not contain the suffix %s", service.Name, annotation, domain)
+			}
 		}
 
 		return nil

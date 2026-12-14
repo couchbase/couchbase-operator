@@ -4734,7 +4734,9 @@ type CouchbaseClusterLoggingSpec struct {
 type DNS struct {
 	// Domain is the domain to create pods in.  When populated the Operator
 	// will annotate the admin console and per-pod services with the key
-	// "external-dns.alpha.kubernetes.io/hostname".  These annotations can
+	// "external-dns.kubernetes.io/hostname".  It also adds the older key
+	// "external-dns.alpha.kubernetes.io/hostname" for older versions of
+	// External-DNS, which will be removed in a later release.  These annotations can
 	// be used directly by a Kubernetes External-DNS controller to replicate
 	// load balancer service IP addresses into a public DNS server.
 	Domain string `json:"domain,omitempty"`
