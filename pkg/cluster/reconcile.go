@@ -311,6 +311,7 @@ func (c *Cluster) reconcile() error {
 		(*Cluster).reconcileSynchronizeBuckets,
 		(*Cluster).reconcileCredentials,
 		(*Cluster).reconcileBuckets,
+		(*Cluster).reconcileDeferredDataQuota,
 		(*Cluster).removeCredentials,
 		(*Cluster).reconcileXDCRGlobalSettings,
 		(*Cluster).reconcileXDCR,
@@ -803,8 +804,31 @@ func (c *Cluster) reconcileAutoFailoverSettings() error {
 	return nil
 }
 
-// ensure memory quota's matche spec setting.
+// reconcileMemoryQuotaSettings sets the service memory quotas. Server rejects a data quota
+// below the buckets' current total, so when a cut needs buckets to shrink first, all quotas are
+// left to reconcileDeferredDataQuota, which runs after reconcileBuckets.
 func (c *Cluster) reconcileMemoryQuotaSettings() error {
+	c.dataQuotaDeferred = false
+
+	return c.applyMemoryQuotas(true)
+}
+
+// reconcileDeferredDataQuota applies the quotas held back by reconcileMemoryQuotaSettings.
+func (c *Cluster) reconcileDeferredDataQuota() error {
+	if !c.dataQuotaDeferred {
+		return nil
+	}
+
+	return c.applyMemoryQuotas(false)
+}
+
+// dataQuotaCutNeedsBucketShrink reports whether lowering the data quota from current to requested
+// must wait for buckets, which together use bucketQuotaMB on each node, to shrink first.
+func dataQuotaCutNeedsBucketShrink(current, requested, bucketQuotaMB int64) bool {
+	return requested < current && requested < bucketQuotaMB
+}
+
+func (c *Cluster) applyMemoryQuotas(deferDataQuotaCut bool) error {
 	info := &couchbaseutil.ClusterInfo{}
 	if err := couchbaseutil.GetPoolsDefault(info).On(c.api, c.readyMembers()); err != nil {
 		return err
@@ -825,6 +849,16 @@ func (c *Cluster) reconcileMemoryQuotaSettings() error {
 		SearchMemoryQuota:    k8sutil.Megabytes(config.SearchServiceMemQuota),
 		EventingMemoryQuota:  k8sutil.Megabytes(config.EventingServiceMemQuota),
 		AnalyticsMemoryQuota: k8sutil.Megabytes(config.AnalyticsServiceMemQuota),
+	}
+
+	bucketQuotaMB := info.StorageTotals.RAM.QuotaUsedPerNode >> 20
+	if deferDataQuotaCut && dataQuotaCutNeedsBucketShrink(current.DataMemoryQuota, requested.DataMemoryQuota, bucketQuotaMB) {
+		c.log.Info("Data service memory quota cut waits for buckets to shrink", "cluster", c.namespacedName(), "requested", requested.DataMemoryQuota, "buckets", bucketQuotaMB)
+
+		// Hold every quota: a raise elsewhere may only fit once the data quota is lower.
+		c.dataQuotaDeferred = true
+
+		return nil
 	}
 
 	if !reflect.DeepEqual(current, requested) {

@@ -182,6 +182,9 @@ type Cluster struct {
 	// rebuilt by reconcileCredentials.
 	readyCredentials map[string]bool
 
+	// dataQuotaDeferred is set when a data quota cut waits for buckets to shrink this cycle.
+	dataQuotaDeferred bool
+
 	// encryptionKeyTestFailures maps each key that failed the server's test this
 	// cycle to the server's message. Rebuilt every cycle by reconcileEncryptionKeys.
 	encryptionKeyTestFailures map[string]string

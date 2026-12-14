@@ -29,6 +29,7 @@ import (
 	"github.com/couchbase/couchbase-operator/test/e2e/e2eutil/cloud"
 	"github.com/couchbase/couchbase-operator/test/e2e/framework"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -1731,4 +1732,47 @@ func TestCreateEditDeleteCouchbaseBucketAutoCompactionSettingsMagmaBackend(t *te
 	}
 
 	ValidateEvents(t, kubernetes, cluster, expectedEvents)
+}
+
+// TestLowerBucketAndDataQuotaTogether lowers a bucket's memory quota and the data service
+// quota in one change, and gives the memory to the index service. Server refuses a data quota
+// below the buckets' current total, and an index raise that doesn't fit on the node until the data
+// quota drops, so the bucket must shrink first and the quotas follow.
+func TestLowerBucketAndDataQuotaTogether(t *testing.T) {
+	// Platform configuration.
+	f := framework.Global
+
+	kubernetes, cleanup := f.SetupTest(t)
+	defer cleanup()
+
+	framework.Requires(t, kubernetes).CouchbaseBucket()
+
+	// Create a 768Mi bucket on a 1024Mi data service quota.
+	bucket := e2espec.DefaultBucket()
+	bucket.Spec.MemoryQuota = e2espec.NewResourceQuantityMi(768)
+	created := e2eutil.MustNewBucket(t, kubernetes, bucket)
+
+	cluster := clusterOptions().WithEphemeralTopology(constants.Size1).Generate(kubernetes)
+	cluster.Spec.ClusterSettings.DataServiceMemQuota = e2espec.NewResourceQuantityMi(1024)
+	// Server allows 2048Mi of quotas in 2560Mi: the old data and new index quotas don't fit together.
+	// The explicit request stops auto allocation swapping the pod when the quotas change.
+	memory := corev1.ResourceList{corev1.ResourceMemory: *e2espec.NewResourceQuantityMi(2560)}
+	cluster.Spec.Servers[0].Resources = corev1.ResourceRequirements{Requests: memory, Limits: memory}
+	cluster = e2eutil.MustNewClusterFromSpec(t, kubernetes, cluster)
+	e2eutil.MustWaitUntilBucketExists(t, kubernetes, cluster, bucket, time.Minute)
+
+	// Pause so the operator sees every change in one reconcile, as if applied together.
+	cluster = e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().Replace("/spec/paused", true), time.Minute)
+	cluster = e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().Test("/status/controlPaused", true), time.Minute)
+	e2eutil.MustPatchBucket(t, kubernetes, created, jsonpatch.NewPatchSet().Replace("/spec/memoryQuota", e2espec.NewResourceQuantityMi(256)), time.Minute)
+	cluster = e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().
+		Replace("/spec/cluster/dataServiceMemoryQuota", e2espec.NewResourceQuantityMi(512)).
+		Replace("/spec/cluster/indexServiceMemoryQuota", e2espec.NewResourceQuantityMi(1280)).
+		Replace("/spec/paused", false), time.Minute)
+
+	e2eutil.MustVerifyCouchbaseBucketMemoryQuota(t, kubernetes, cluster, bucket.Name, e2espec.NewResourceQuantityMi(256), 5*time.Minute)
+	e2eutil.MustPatchCouchbaseInfo(t, kubernetes, cluster, jsonpatch.NewPatchSet().
+		Test("/DataMemoryQuotaMB", int64(512)).
+		Test("/IndexMemoryQuotaMB", int64(1280)), 10*time.Minute)
+	e2eutil.MustWaitClusterStatusHealthyWithoutError(t, kubernetes, cluster, 5*time.Minute)
 }

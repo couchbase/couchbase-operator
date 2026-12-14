@@ -179,6 +179,7 @@ func registerTests() {
 		framework.NewTestDef(TestCreateBucketCluster).WithTags(TagSuiteSanity),
 		framework.NewTestDef(TestResizeCluster).WithTags(TagSuiteSanity, TagSuitePlatform),
 		framework.NewTestDef(TestEditClusterSettings).WithTags(TagSuiteSanity, TagSuitePlatform),
+		framework.NewTestDef(TestLowerBucketAndDataQuotaTogether).WithTags(TagSuiteSanity),
 		framework.NewTestDef(TestBucketAddRemoveBasic).WithTags(TagSuiteSanity, TagSuitePlatform),
 		framework.NewTestDef(TestEditBucket).WithTags(TagSuiteSanity),
 		framework.NewTestDef(TestRecoveryAfterOnePodFailureNoBucket).WithTags(TagSuiteSanity, TagSuitePlatform, TagFeatureRecovery),

@@ -151,6 +151,15 @@ type ClusterInfo struct {
 	Counters               map[string]int              `json:"counters"`
 	ServicesNeedRebalance  []ServicesNeedRebalanceCode `json:"servicesNeedRebalance,omitempty"`
 	BucketsNeedRebalance   []BucketNeedsRebalanceCode  `json:"bucketsNeedRebalance,omitempty"`
+	StorageTotals          StorageTotals               `json:"storageTotals"`
+}
+
+// StorageTotals is the storage summary in /pools/default.
+type StorageTotals struct {
+	RAM struct {
+		// QuotaUsedPerNode is the sum of all bucket memory quotas on each node, in bytes.
+		QuotaUsedPerNode int64 `json:"quotaUsedPerNode"`
+	} `json:"ram"`
 }
 
 type RebalanceReasonCode struct {
