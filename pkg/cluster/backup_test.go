@@ -555,3 +555,67 @@ func TestPublishBackupWormMetrics(t *testing.T) {
 		t.Errorf("expected nothing recorded without a validity period but got %v", got)
 	}
 }
+
+// TestContinuousBackupRestoreArgs checks the arguments that turn a restore into a point in time
+// recovery.  The expected target values are deliberately literal rather than the API constant:
+// they are the contract with the backup image, so changing one has to show up here.
+func TestContinuousBackupRestoreArgs(t *testing.T) {
+	const location = "s3://cao-contbk/continuous/"
+
+	ist := time.FixedZone("IST", 5*60*60+30*60)
+	timestamp := &metav1.Time{Time: time.Date(2026, 12, 15, 1, 33, 49, 0, ist)}
+
+	testcases := []struct {
+		name             string
+		continuousBackup *couchbasev2.CouchbaseBackupRestoreContinuousBackup
+		expected         []string
+	}{
+		{
+			name: "no continuous backup leaves an ordinary restore untouched",
+		},
+		{
+			name: "restore all recovers to the end of the continuous backups",
+			continuousBackup: &couchbasev2.CouchbaseBackupRestoreContinuousBackup{
+				Location:   location,
+				RestoreAll: true,
+			},
+			expected: []string{"--continuous-backup-location", location, "--restore-target", "end"},
+		},
+		{
+			name: "a timestamp is sent as RFC3339 in UTC",
+			continuousBackup: &couchbasev2.CouchbaseBackupRestoreContinuousBackup{
+				Location:  location,
+				Timestamp: timestamp,
+			},
+			expected: []string{"--continuous-backup-location", location, "--restore-target", "2026-12-14T20:03:49Z"},
+		},
+		{
+			name: "restore all wins over a timestamp admission should have rejected",
+			continuousBackup: &couchbasev2.CouchbaseBackupRestoreContinuousBackup{
+				Location:   location,
+				Timestamp:  timestamp,
+				RestoreAll: true,
+			},
+			expected: []string{"--continuous-backup-location", location, "--restore-target", "end"},
+		},
+		{
+			name: "conflict resolution is passed on",
+			continuousBackup: &couchbasev2.CouchbaseBackupRestoreContinuousBackup{
+				Location:             location,
+				RestoreAll:           true,
+				AutoResolveConflicts: true,
+			},
+			expected: []string{"--continuous-backup-location", location, "--restore-target", "end", "--auto-resolve-conflicts"},
+		},
+	}
+
+	for _, testcase := range testcases {
+		t.Run(testcase.name, func(t *testing.T) {
+			args := continuousBackupRestoreArgs(testcase.continuousBackup)
+
+			if !reflect.DeepEqual(args, testcase.expected) {
+				t.Errorf("expected %v but got %v", testcase.expected, args)
+			}
+		})
+	}
+}

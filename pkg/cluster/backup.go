@@ -1617,7 +1617,7 @@ func continuousBackupRestoreArgs(continuousBackup *couchbasev2.CouchbaseBackupRe
 	// Exactly one of these is set, which admission enforces. Preferring restoreAll here means
 	// an older resource carrying both recovers everything rather than silently stopping early.
 	if continuousBackup.RestoreAll {
-		args = append(args, "--restore-target", couchbasev2.ContinuousBackupRestoreTargetEverything)
+		args = append(args, "--restore-target", couchbasev2.ContinuousBackupRestoreTargetEnd)
 	} else if continuousBackup.Timestamp != nil {
 		args = append(args, "--restore-target", continuousBackup.Timestamp.UTC().Format(time.RFC3339))
 	}

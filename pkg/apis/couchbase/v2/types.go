@@ -1189,10 +1189,10 @@ type CouchbaseBackupRestoreSpec struct {
 	ContinuousBackup *CouchbaseBackupRestoreContinuousBackup `json:"continuousBackup,omitempty" annotation:"continuousBackup"`
 }
 
-// ContinuousBackupRestoreTargetEverything is the value the recovery tool accepts to mean "all
-// of the data in the continuous backup location" rather than a point in time.  Users ask for it
+// ContinuousBackupRestoreTargetEnd is the --restore-target value the backup image accepts to mean
+// "all of the data in the continuous backup location" rather than a point in time. Users ask for it
 // through spec.continuousBackup.restoreAll, so that they cannot mistype it.
-const ContinuousBackupRestoreTargetEverything = "everything"
+const ContinuousBackupRestoreTargetEnd = "end"
 
 // CouchbaseBackupRestoreContinuousBackup configures a point in time recovery from continuous
 // backups.  It is only available with Couchbase Server 8.5.0 and later.
