@@ -28,7 +28,7 @@ The following is an example resource, depicting the overall structure and any de
   <<couchbaseclusters-spec-autoscalestabilizationperiod,autoscaleStabilizationPeriod>>: ""
   <<couchbaseclusters-spec-backup,backup>>:
     <<couchbaseclusters-spec-backup-annotations,annotations>>:
-    <<couchbaseclusters-spec-backup-image,image>>: couchbase/operator-backup:1.4.1
+    <<couchbaseclusters-spec-backup-image,image>>: couchbase/operator-backup:1.7.0
     <<couchbaseclusters-spec-backup-imagepullsecrets,imagePullSecrets>>:
     - <<couchbaseclusters-spec-backup-imagepullsecrets-name,name>>: ""
     <<couchbaseclusters-spec-backup-labels,labels>>:
@@ -809,7 +809,7 @@ Annotations defines additional annotations to appear on the backup/restore pods.
 
 *Type*: `string`
 
-*Default*: `couchbase/operator-backup:1.4.1`
+*Default*: `couchbase/operator-backup:1.7.0`
 
 ==== Description
 
