@@ -3242,3 +3242,152 @@ func TestCheckConstraintEncryptionKeysOtherVersion(t *testing.T) {
 		})
 	}
 }
+
+// TestBucketsThrottleReservedWarning checks that going over the cluster's nodeCapacity gives a
+// warning whether the cluster or a bucket is applied, and that the new value of a bucket is
+// counted instead of the saved one.
+func TestBucketsThrottleReservedWarning(t *testing.T) {
+	const namespace = "default"
+
+	int64Ptr := func(v int64) *int64 { return &v }
+
+	newCluster := func(managed bool) *couchbasev2.CouchbaseCluster {
+		return &couchbasev2.CouchbaseCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: namespace},
+			Spec: couchbasev2.ClusterSpec{
+				Image:   "couchbase/server:8.5.0",
+				Buckets: couchbasev2.Buckets{Managed: managed},
+				ClusterSettings: couchbasev2.ClusterConfig{
+					Data: &couchbasev2.CouchbaseClusterDataSettings{
+						KVThrottle: &couchbasev2.KVThrottleSettings{NodeCapacity: int64Ptr(10000)},
+					},
+				},
+			},
+		}
+	}
+
+	newBucket := func(name string, reserved int64) *couchbasev2.CouchbaseBucket {
+		return &couchbasev2.CouchbaseBucket{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			Spec:       couchbasev2.CouchbaseBucketSpec{ThrottleReserved: int64Ptr(reserved)},
+		}
+	}
+
+	newEphemeral := func(name string, reserved int64) *couchbasev2.CouchbaseEphemeralBucket {
+		return &couchbasev2.CouchbaseEphemeralBucket{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			Spec:       couchbasev2.CouchbaseEphemeralBucketSpec{ThrottleReserved: int64Ptr(reserved)},
+		}
+	}
+
+	testcases := []struct {
+		name          string
+		managed       bool
+		savedLogs     int64
+		applied       couchbasev2.AbstractBucket // nil means the cluster is applied
+		expectWarning bool
+	}{
+		{name: "cluster applied, total fits", managed: true, savedLogs: 1000},
+		{name: "cluster applied, total too high", managed: true, savedLogs: 5000, expectWarning: true},
+		{name: "cluster applied, buckets not managed", managed: false, savedLogs: 5000},
+		{name: "bucket raised, total too high", managed: true, savedLogs: 1000, applied: newBucket("logs", 5000), expectWarning: true},
+		{name: "bucket lowered, total fits again", managed: true, savedLogs: 5000, applied: newBucket("logs", 1000)},
+		{name: "ephemeral bucket added, total too high", managed: true, savedLogs: 1000, applied: newEphemeral("cache", 5000), expectWarning: true},
+		{name: "bucket applied, buckets not managed", managed: false, savedLogs: 1000, applied: newBucket("logs", 5000)},
+	}
+
+	for _, tc := range testcases {
+		t.Run(tc.name, func(t *testing.T) {
+			cluster := newCluster(tc.managed)
+			v := types.New(k8sfake.NewSimpleClientset(), couchbasefake.NewSimpleClientset(
+				cluster, newBucket("orders", 6000), newBucket("logs", tc.savedLogs)), nil)
+
+			var warnings []string
+
+			var err error
+
+			if tc.applied == nil {
+				warnings, err = checkConstraintBucketsThrottleReservedWithinNodeCapacity(v, cluster)
+			} else {
+				warnings, err = checkBucketThrottleReserved(v, tc.applied, nil)
+			}
+
+			if err != nil {
+				t.Fatalf("expected no error, got: %v", err)
+			}
+
+			if got := len(warnings) > 0; got != tc.expectWarning {
+				t.Errorf("expected a warning: %t, got: %v", tc.expectWarning, warnings)
+			}
+		})
+	}
+}
+
+// TestThrottleVersionCheck checks that the KV rate limiting fields are rejected on the cluster and
+// on both bucket types below Couchbase Server 8.5.0, and allowed from 8.5.0.
+func TestThrottleVersionCheck(t *testing.T) {
+	const namespace = "default"
+
+	value := int64(1000)
+
+	newCluster := func(image string) *couchbasev2.CouchbaseCluster {
+		return &couchbasev2.CouchbaseCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: namespace},
+			Spec: couchbasev2.ClusterSpec{
+				Image:   image,
+				Buckets: couchbasev2.Buckets{Managed: true},
+			},
+		}
+	}
+
+	checks := []struct {
+		name string
+		run  func(v *types.Validator, cluster *couchbasev2.CouchbaseCluster) error
+	}{
+		{
+			name: "cluster kvThrottle",
+			run: func(v *types.Validator, cluster *couchbasev2.CouchbaseCluster) error {
+				cluster.Spec.ClusterSettings.Data = &couchbasev2.CouchbaseClusterDataSettings{KVThrottle: &couchbasev2.KVThrottleSettings{}}
+				return checkConstraintKVThrottleVersion(v, cluster)
+			},
+		},
+		{
+			name: "couchbase bucket throttleReserved",
+			run: func(v *types.Validator, cluster *couchbasev2.CouchbaseCluster) error {
+				return checkBucketUnsupportedFields(v, &couchbasev2.CouchbaseBucket{Spec: couchbasev2.CouchbaseBucketSpec{ThrottleReserved: &value}}, cluster)
+			},
+		},
+		{
+			name: "couchbase bucket throttleHardLimit",
+			run: func(v *types.Validator, cluster *couchbasev2.CouchbaseCluster) error {
+				return checkBucketUnsupportedFields(v, &couchbasev2.CouchbaseBucket{Spec: couchbasev2.CouchbaseBucketSpec{ThrottleHardLimit: &value}}, cluster)
+			},
+		},
+		{
+			name: "ephemeral bucket throttleReserved",
+			run: func(v *types.Validator, cluster *couchbasev2.CouchbaseCluster) error {
+				return checkEphemeralBucketUnsupportedFields(v, &couchbasev2.CouchbaseEphemeralBucket{Spec: couchbasev2.CouchbaseEphemeralBucketSpec{ThrottleReserved: &value}}, cluster)
+			},
+		},
+		{
+			name: "ephemeral bucket throttleHardLimit",
+			run: func(v *types.Validator, cluster *couchbasev2.CouchbaseCluster) error {
+				return checkEphemeralBucketUnsupportedFields(v, &couchbasev2.CouchbaseEphemeralBucket{Spec: couchbasev2.CouchbaseEphemeralBucketSpec{ThrottleHardLimit: &value}}, cluster)
+			},
+		},
+	}
+
+	for _, check := range checks {
+		t.Run(check.name, func(t *testing.T) {
+			v := types.New(k8sfake.NewSimpleClientset(), couchbasefake.NewSimpleClientset(), nil)
+
+			if err := check.run(v, newCluster("couchbase/server:8.0.2")); err == nil || !strings.Contains(err.Error(), "8.5.0+") {
+				t.Errorf("expected 8.0.2 to be rejected, got: %v", err)
+			}
+
+			if err := check.run(v, newCluster("couchbase/server:8.5.0")); err != nil {
+				t.Errorf("expected 8.5.0 to be allowed, got: %v", err)
+			}
+		})
+	}
+}

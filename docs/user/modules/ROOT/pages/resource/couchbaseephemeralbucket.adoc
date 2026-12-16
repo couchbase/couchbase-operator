@@ -547,7 +547,7 @@ https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.28/#labelselect
 
 *Type*: `integer`
 
-*Minimum*: `0`
+*Minimum*: `1`
 
 ==== Description
 

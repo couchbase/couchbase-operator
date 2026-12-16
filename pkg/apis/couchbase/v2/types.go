@@ -2250,7 +2250,7 @@ type CouchbaseBucketSpec struct {
 	// as is available at the time (still bounded by the cluster's nodeCapacity, if one is set).
 	// Rate limiting only takes effect when it is enabled at the cluster level via
 	// spec.cluster.data.kvThrottle.enabled.
-	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Minimum=1
 	// +couchbase:version:minimum=8.5.0
 	ThrottleHardLimit *int64 `json:"throttleHardLimit,omitempty"`
 
@@ -2576,7 +2576,7 @@ type CouchbaseEphemeralBucketSpec struct {
 	// as is available at the time (still bounded by the cluster's nodeCapacity, if one is set).
 	// Rate limiting only takes effect when it is enabled at the cluster level via
 	// spec.cluster.data.kvThrottle.enabled.
-	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Minimum=1
 	// +couchbase:version:minimum=8.5.0
 	ThrottleHardLimit *int64 `json:"throttleHardLimit,omitempty"`
 

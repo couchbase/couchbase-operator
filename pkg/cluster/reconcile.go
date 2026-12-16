@@ -13,6 +13,7 @@ package cluster
 import (
 	"context"
 	goerrors "errors"
+	"math"
 	"reflect"
 	"sort"
 	"strconv"
@@ -1005,9 +1006,9 @@ func (c *Cluster) reconcileMemcachedDataSettings() error {
 				requested.MagmaFlusherThreadPercentage = c.cluster.Spec.ClusterSettings.Data.MagmaFlusherThreadPercentage
 			}
 		}
-
-		c.applyKVThrottleSettings(&requested)
 	}
+
+	c.applyKVThrottleSettings(&requested)
 
 	if reflect.DeepEqual(current, requested) {
 		return nil
@@ -1023,27 +1024,47 @@ func (c *Cluster) reconcileMemcachedDataSettings() error {
 	return nil
 }
 
-// applyKVThrottleSettings overlays the cluster level KV rate limiting settings (throttle_enabled,
-// node_capacity) onto the requested memcached globals. These are supported by Couchbase Server from
-// 8.5.0. We only write them when the user has set kvThrottle; if the block is absent we leave the
-// server's current values as they are, so to turn throttling off the user must explicitly set
-// enabled to false.
+// applyKVThrottleSettings works out the cluster level KV rate limiting settings
+// we want on the server. These are supported by Couchbase Server from 8.5.0.
 func (c *Cluster) applyKVThrottleSettings(requested *couchbaseutil.MemcachedGlobals) {
 	if !c.SupportsVersionFeatures("8.5.0") {
 		return
 	}
 
-	kv := c.cluster.Spec.ClusterSettings.Data.KVThrottle
-	if kv == nil {
+	var kvThrottle *couchbasev2.KVThrottleSettings
+	if data := c.cluster.Spec.ClusterSettings.Data; data != nil {
+		kvThrottle = data.KVThrottle
+	}
+
+	setKVThrottleSettings(requested, kvThrottle)
+}
+
+// setKVThrottleSettings copies the user's KV rate limiting values onto the settings
+// we send to the server. Anything the user left out or removed goes back to the server
+// default, which is throttling off and unlimited node capacity. We have to send the
+// defaults, because the server keeps the old value of any setting we leave out.
+func setKVThrottleSettings(requested *couchbaseutil.MemcachedGlobals, kvThrottle *couchbasev2.KVThrottleSettings) {
+	// Nothing was ever set on the server and the user does not want anything,
+	// so there is nothing to reset.
+	if kvThrottle == nil && requested.ThrottleEnabled == nil && requested.NodeCapacity == nil {
 		return
 	}
 
-	requested.ThrottleEnabled = kv.Enabled
+	enabled := false
+	nodeCapacity := uint64(math.MaxUint64)
 
-	if kv.NodeCapacity != nil {
-		nodeCapacity := *kv.NodeCapacity
-		requested.NodeCapacity = &nodeCapacity
+	if kvThrottle != nil {
+		if kvThrottle.Enabled != nil {
+			enabled = *kvThrottle.Enabled
+		}
+
+		if kvThrottle.NodeCapacity != nil {
+			nodeCapacity = uint64(*kvThrottle.NodeCapacity)
+		}
 	}
+
+	requested.ThrottleEnabled = &enabled
+	requested.NodeCapacity = &nodeCapacity
 }
 
 func (c *Cluster) reconcileResourceManagementSettings() error {

@@ -91,6 +91,7 @@ func CheckConstraints(v *types.Validator, cluster *couchbasev2.CouchbaseCluster)
 		checkConstraintDataServiceMemoryQuota,
 		checkConstraintDataServiceMemcachedThreadCounts,
 		checkConstraintMagmaFlusherThreadPercentage,
+		checkConstraintKVThrottleVersion,
 		checkConstraintIndexServiceMemoryQuota,
 		checkConstraintSearchServiceMemoryQuota,
 		checkConstraintEventingServiceMemoryQuota,
@@ -627,6 +628,25 @@ func checkConstraintDataServiceMemcachedThreadCounts(_ *types.Validator, cluster
 
 	if errs != nil {
 		return errors.CompositeValidationError(errs...)
+	}
+
+	return nil
+}
+
+// checkConstraintKVThrottleVersion rejects the cluster level KV rate limiting settings
+// on Couchbase Server versions that do not support them.
+func checkConstraintKVThrottleVersion(_ *types.Validator, cluster *couchbasev2.CouchbaseCluster) error {
+	if cluster.Spec.ClusterSettings.Data == nil || cluster.Spec.ClusterSettings.Data.KVThrottle == nil {
+		return nil
+	}
+
+	atLeast85, err := cluster.IsAtLeastVersion("8.5.0")
+	if err != nil {
+		return err
+	}
+
+	if !atLeast85 {
+		return fmt.Errorf("spec.cluster.data.kvThrottle can only be set for Couchbase Server 8.5.0+")
 	}
 
 	return nil
@@ -2695,6 +2715,12 @@ func CheckConstraintsBucket(v *types.Validator, bucket *couchbasev2.CouchbaseBuc
 		errs = append(errs, err)
 	}
 
+	if w, err := checkBucketThrottleReserved(v, bucket, cluster); err != nil {
+		errs = append(errs, err)
+	} else {
+		warnings = append(warnings, w...)
+	}
+
 	if err := checkBucketContinuousBackupSettings(bucket); err != nil {
 		errs = append(errs, err)
 	}
@@ -2768,6 +2794,64 @@ func checkBucketThrottleSettings(reserved, hardLimit *int64) error {
 	}
 
 	return nil
+}
+
+// checkBucketThrottleVersion rejects the KV rate limiting values of a bucket when its
+// cluster runs a Couchbase Server version that does not support them.
+func checkBucketThrottleVersion(cluster *couchbasev2.CouchbaseCluster, reserved, hardLimit *int64) error {
+	if reserved == nil && hardLimit == nil {
+		return nil
+	}
+
+	atLeast85, err := cluster.IsAtLeastVersion("8.5.0")
+	if err != nil {
+		return err
+	}
+
+	if !atLeast85 {
+		return fmt.Errorf("spec.throttleReserved and spec.throttleHardLimit can only be set for Couchbase Server 8.5.0+")
+	}
+
+	return nil
+}
+
+// checkBucketThrottleReserved runs the total reserved check when a bucket is applied,
+// for every cluster that uses the bucket.
+func checkBucketThrottleReserved(v *types.Validator, bucket couchbasev2.AbstractBucket, cluster *couchbasev2.CouchbaseCluster) ([]string, error) {
+	// A bucket that reserves nothing cannot push the total over.
+	if getThrottleReserved(bucket) == 0 {
+		return nil, nil
+	}
+
+	clusters := []*couchbasev2.CouchbaseCluster{cluster}
+
+	if cluster == nil {
+		var err error
+
+		switch t := bucket.(type) {
+		case *couchbasev2.CouchbaseBucket:
+			clusters, err = getBucketsRelatedClusters(v, t)
+		case *couchbasev2.CouchbaseEphemeralBucket:
+			clusters, err = getEphemeralBucketsRelatedClusters(v, t)
+		}
+
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var warnings []string
+
+	for _, c := range clusters {
+		w, err := checkClusterThrottleReserved(v, c, bucket)
+		if err != nil {
+			return nil, err
+		}
+
+		warnings = append(warnings, w...)
+	}
+
+	return warnings, nil
 }
 
 func checkBucketEncryptionAtRestSettings(v *types.Validator, bucket *couchbasev2.CouchbaseBucket) error {
@@ -3214,6 +3298,12 @@ func CheckConstraintsEphemeralBucket(v *types.Validator, bucket *couchbasev2.Cou
 
 	if err := checkBucketThrottleSettings(bucket.Spec.ThrottleReserved, bucket.Spec.ThrottleHardLimit); err != nil {
 		errs = append(errs, err)
+	}
+
+	if w, err := checkBucketThrottleReserved(v, bucket, cluster); err != nil {
+		errs = append(errs, err)
+	} else {
+		warnings = append(warnings, w...)
 	}
 
 	if err := checkEphemeralBucketUnsupportedFields(v, bucket, cluster); err != nil {
@@ -8343,14 +8433,22 @@ func checkConstraintBucketsMeetMinReplicasCount(v *types.Validator, cluster *cou
 	return warnings, nil
 }
 
-// checkConstraintBucketsThrottleReservedWithinNodeCapacity warns when the sum of all bucket's
-// spec.throttleReserved exceeds the cluster's KV rate limiting nodeCapacity. The reserved values
-// are guaranteed portions of the per node capacity, so their total cannot exceed it. This is a
-// warning rather than an error because bucket's are separate resources that may be applied in any
-// order (so the totals can be temporarily inconsistent). The server rejects the bucket create/update
-// REST call at reconcile time if the total reserved would exceed node capacity, and the operator surfaces
-// that rejection as a reconcile error.
+// checkConstraintBucketsThrottleReservedWithinNodeCapacity runs the total reserved check when the
+// cluster is applied.
 func checkConstraintBucketsThrottleReservedWithinNodeCapacity(v *types.Validator, cluster *couchbasev2.CouchbaseCluster) ([]string, error) {
+	return checkClusterThrottleReserved(v, cluster)
+}
+
+// checkClusterThrottleReserved warns when the buckets of a cluster reserve more KV throughput
+// in total than its nodeCapacity. It is a warning and not an error, because buckets and
+// clusters are separate resources that can be applied in any order. When a bucket is being
+// applied it is passed in as newBuckets, so that its new value is counted and not the one
+// saved in Kubernetes.
+func checkClusterThrottleReserved(v *types.Validator, cluster *couchbasev2.CouchbaseCluster, newBuckets ...couchbasev2.AbstractBucket) ([]string, error) {
+	if !cluster.Spec.Buckets.Managed {
+		return nil, nil
+	}
+
 	data := cluster.Spec.ClusterSettings.Data
 	if data == nil || data.KVThrottle == nil || data.KVThrottle.NodeCapacity == nil {
 		return nil, nil
@@ -8358,31 +8456,42 @@ func checkConstraintBucketsThrottleReservedWithinNodeCapacity(v *types.Validator
 
 	nodeCapacity := *data.KVThrottle.NodeCapacity
 
-	buckets, ephemeralBuckets, err := getClusterBucketsByType(v, cluster)
+	savedBuckets, err := getClusterBuckets(v, cluster)
 	if err != nil {
 		return nil, err
 	}
 
 	var totalReserved int64
 
-	for _, bucket := range buckets {
-		if bucket.Spec.ThrottleReserved != nil {
-			totalReserved += *bucket.Spec.ThrottleReserved
-		}
-	}
-
-	for _, bucket := range ephemeralBuckets {
-		if bucket.Spec.ThrottleReserved != nil {
-			totalReserved += *bucket.Spec.ThrottleReserved
-		}
+	for _, bucket := range util.MergeAbstractBucketLists(newBuckets, savedBuckets) {
+		totalReserved += getThrottleReserved(bucket)
 	}
 
 	if totalReserved > nodeCapacity {
-		return []string{fmt.Sprintf("the sum of all bucket's spec.throttleReserved (%d units/sec) exceeds spec.cluster.data.kvThrottle.nodeCapacity (%d units/sec), Couchbase Server will reject bucket changes until the total reserved fits within the node capacity",
-			totalReserved, nodeCapacity)}, nil
+		return []string{fmt.Sprintf("the sum of all buckets' spec.throttleReserved (%d units/sec) exceeds spec.cluster.data.kvThrottle.nodeCapacity (%d units/sec) of cluster %s, Couchbase Server will reject the change until the total reserved fits within the node capacity",
+			totalReserved, nodeCapacity, cluster.Name)}, nil
 	}
 
 	return nil, nil
+}
+
+// getThrottleReserved returns how much KV throughput a bucket reserves, 0 if it is not set.
+// Memcached buckets do not support throttling.
+func getThrottleReserved(bucket couchbasev2.AbstractBucket) int64 {
+	var reserved *int64
+
+	switch t := bucket.(type) {
+	case *couchbasev2.CouchbaseBucket:
+		reserved = t.Spec.ThrottleReserved
+	case *couchbasev2.CouchbaseEphemeralBucket:
+		reserved = t.Spec.ThrottleReserved
+	}
+
+	if reserved == nil {
+		return 0
+	}
+
+	return *reserved
 }
 
 func checkConstraintsDeprecatedNetworkingOptions(v *types.Validator, cluster *couchbasev2.CouchbaseCluster) ([]string, error) {
@@ -9216,6 +9325,10 @@ func checkBucketUnsupportedFields(v *types.Validator, bucket *couchbasev2.Couchb
 		if err := checkBucketContinuousBackupVersion(c, bucket.Spec.ContinuousBackup); err != nil {
 			return err
 		}
+
+		if err := checkBucketThrottleVersion(c, bucket.Spec.ThrottleReserved, bucket.Spec.ThrottleHardLimit); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -9230,7 +9343,7 @@ func checkBucketUnsupportedFields(v *types.Validator, bucket *couchbasev2.Couchb
 func checkEphemeralBucketUnsupportedFields(v *types.Validator, bucket *couchbasev2.CouchbaseEphemeralBucket, cluster *couchbasev2.CouchbaseCluster) error {
 	// Nothing version restricted is set, so there is no need to resolve the bucket's clusters. This
 	// keeps the common case free of the cluster lookup, which can itself fail.
-	if bucket.Spec.DataServiceRebalanceType == "" {
+	if bucket.Spec.DataServiceRebalanceType == "" && bucket.Spec.ThrottleReserved == nil && bucket.Spec.ThrottleHardLimit == nil {
 		return nil
 	}
 
@@ -9252,6 +9365,10 @@ func checkEphemeralBucketUnsupportedFields(v *types.Validator, bucket *couchbase
 		}
 
 		if err := checkBucketDataServiceRebalanceType(c, bucket.Spec.DataServiceRebalanceType); err != nil {
+			return err
+		}
+
+		if err := checkBucketThrottleVersion(c, bucket.Spec.ThrottleReserved, bucket.Spec.ThrottleHardLimit); err != nil {
 			return err
 		}
 	}

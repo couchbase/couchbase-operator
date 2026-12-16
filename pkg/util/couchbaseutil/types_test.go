@@ -12,6 +12,8 @@ package couchbaseutil
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/url"
 	"reflect"
 	"sort"
@@ -1263,5 +1265,27 @@ func TestRemoteClusterStage(t *testing.T) {
 		if !reflect.DeepEqual(body, want) {
 			t.Errorf("stage body: got %v, want %v", body, want)
 		}
+	}
+}
+
+// TestMemcachedGlobalsUnlimitedNodeCapacity checks that we can read the value the server
+// uses for an unlimited node capacity, and send the same value back.
+func TestMemcachedGlobalsUnlimitedNodeCapacity(t *testing.T) {
+	unlimited := uint64(math.MaxUint64)
+	response := fmt.Sprintf(`{"node_capacity":%d}`, unlimited)
+	expected := fmt.Sprintf("node_capacity=%d", unlimited)
+
+	settings := MemcachedGlobals{}
+	if err := json.Unmarshal([]byte(response), &settings); err != nil {
+		t.Fatalf("failed to read node_capacity: %v", err)
+	}
+
+	data, err := urlencoding.Marshal(settings)
+	if err != nil {
+		t.Fatalf("failed to encode node_capacity: %v", err)
+	}
+
+	if string(data) != expected {
+		t.Errorf("expected %s, got %s", expected, data)
 	}
 }

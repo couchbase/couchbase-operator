@@ -271,6 +271,72 @@ func TestGatherEphemeralBucketsKVThrottle(t *testing.T) {
 	}
 }
 
+// TestSetKVThrottleSettings checks that the user's cluster level throttle values are used,
+// that anything removed goes back to the server default, and that a server which never had
+// throttling set is left alone.
+func TestSetKVThrottleSettings(t *testing.T) {
+	on, off := true, false
+	capacity := int64(10000)
+
+	neverSet := couchbaseutil.MemcachedGlobals{}
+	onWithCapacity := couchbaseutil.MemcachedGlobals{ThrottleEnabled: &on, NodeCapacity: uint64Ptr(10000)}
+	onUnlimited := couchbaseutil.MemcachedGlobals{ThrottleEnabled: &on, NodeCapacity: uint64Ptr(math.MaxUint64)}
+	offUnlimited := couchbaseutil.MemcachedGlobals{ThrottleEnabled: &off, NodeCapacity: uint64Ptr(math.MaxUint64)}
+
+	testcases := []struct {
+		name       string
+		server     couchbaseutil.MemcachedGlobals
+		kvThrottle *couchbasev2.KVThrottleSettings
+		expected   couchbaseutil.MemcachedGlobals
+	}{
+		{
+			name:       "values set by the user are used",
+			server:     neverSet,
+			kvThrottle: &couchbasev2.KVThrottleSettings{Enabled: &on, NodeCapacity: &capacity},
+			expected:   onWithCapacity,
+		},
+		{
+			name:       "removing nodeCapacity goes back to unlimited",
+			server:     onWithCapacity,
+			kvThrottle: &couchbasev2.KVThrottleSettings{Enabled: &on},
+			expected:   onUnlimited,
+		},
+		{
+			name:       "removing kvThrottle turns throttling off and goes back to unlimited",
+			server:     onWithCapacity,
+			kvThrottle: nil,
+			expected:   offUnlimited,
+		},
+		{
+			name:       "nothing changes once the server has the defaults",
+			server:     offUnlimited,
+			kvThrottle: nil,
+			expected:   offUnlimited,
+		},
+		{
+			name:       "a server that never had throttling set is left alone",
+			server:     neverSet,
+			kvThrottle: nil,
+			expected:   neverSet,
+		},
+	}
+
+	for _, tc := range testcases {
+		t.Run(tc.name, func(t *testing.T) {
+			requested := tc.server
+			setKVThrottleSettings(&requested, tc.kvThrottle)
+
+			if !reflect.DeepEqual(requested.ThrottleEnabled, tc.expected.ThrottleEnabled) {
+				t.Errorf("throttle_enabled does not match the expected value")
+			}
+
+			if !reflect.DeepEqual(requested.NodeCapacity, tc.expected.NodeCapacity) {
+				t.Errorf("node_capacity: expected %v, got %v", derefUint64(tc.expected.NodeCapacity), derefUint64(requested.NodeCapacity))
+			}
+		})
+	}
+}
+
 func TestGatherBucketAutoCompactionSettings(t *testing.T) {
 	type expected struct {
 		settings      couchbaseutil.BucketAutoCompactionSettings

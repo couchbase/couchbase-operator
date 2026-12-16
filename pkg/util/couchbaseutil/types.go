@@ -2295,7 +2295,7 @@ type MemcachedGlobals struct {
 	TCPUserTimeout               *int               `json:"tcp_user_timeout,omitempty" url:"tcp_user_timeout,omitempty"`
 	MagmaFlusherThreadPercentage *int               `json:"magma_flusher_thread_percentage,omitempty" url:"magma_flusher_thread_percentage,omitempty"`
 	ThrottleEnabled              *bool              `json:"throttle_enabled,omitempty" url:"throttle_enabled,omitempty"`
-	NodeCapacity                 *int64             `json:"node_capacity,omitempty" url:"node_capacity,omitempty"`
+	NodeCapacity                 *uint64            `json:"node_capacity,omitempty" url:"node_capacity,omitempty"`
 }
 
 type AnalyticsSettings struct {

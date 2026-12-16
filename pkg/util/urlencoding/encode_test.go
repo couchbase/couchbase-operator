@@ -11,6 +11,8 @@ licenses/APL2.txt.
 package urlencoding
 
 import (
+	"fmt"
+	"math"
 	"strconv"
 	"testing"
 )
@@ -79,6 +81,27 @@ func TestStringPointer(t *testing.T) {
 
 	if string(byteF) != "a=fooey" {
 		t.Errorf("expected %s, but got %s", "a=fooey", string(byteF))
+	}
+}
+
+type Moo struct {
+	a *uint64 `url:"a,omitempty"`
+	b *uint64 `url:"b,omitempty"`
+}
+
+// TestEncodingUint64Pointer checks that the largest uint64 is sent in full, as the
+// server uses it to mean unlimited, and that a field which is not set is left out.
+func TestEncodingUint64Pointer(t *testing.T) {
+	unlimited := uint64(math.MaxUint64)
+	expected := fmt.Sprintf("a=%d", unlimited)
+
+	byteM, err := Marshal(Moo{a: &unlimited, b: nil})
+	if err != nil {
+		t.Fatalf("Error marshalling args: %v", err)
+	}
+
+	if string(byteM) != expected {
+		t.Errorf("expected %s, but got %s", expected, string(byteM))
 	}
 }
 

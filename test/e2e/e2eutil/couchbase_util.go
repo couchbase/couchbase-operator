@@ -1759,7 +1759,7 @@ func MustVerifyMemcachedMagmaFlusherThreadPercentage(t *testing.T, k8s *types.Cl
 // MustVerifyKVThrottleSettings checks that the cluster level KV rate limiting settings
 // (throttle_enabled and node_capacity) are set correctly on the server via the memcached global
 // settings endpoint.
-func MustVerifyKVThrottleSettings(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, expectedEnabled bool, expectedNodeCapacity int64, timeout time.Duration) {
+func MustVerifyKVThrottleSettings(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, expectedEnabled bool, expectedNodeCapacity uint64, timeout time.Duration) {
 	callback := func() error {
 		client, err := CreateAdminConsoleClient(k8s, cluster)
 		if err != nil {
@@ -1772,12 +1772,16 @@ func MustVerifyKVThrottleSettings(t *testing.T, k8s *types.Cluster, cluster *cou
 			return err
 		}
 
-		if current.ThrottleEnabled == nil || *current.ThrottleEnabled != expectedEnabled {
-			return fmt.Errorf("expected throttle_enabled=%t, got %v", expectedEnabled, current.ThrottleEnabled)
+		if current.ThrottleEnabled == nil || current.NodeCapacity == nil {
+			return fmt.Errorf("expected throttle_enabled and node_capacity to be set on the server")
 		}
 
-		if current.NodeCapacity == nil || *current.NodeCapacity != expectedNodeCapacity {
-			return fmt.Errorf("expected node_capacity=%d, got %v", expectedNodeCapacity, current.NodeCapacity)
+		if *current.ThrottleEnabled != expectedEnabled {
+			return fmt.Errorf("expected throttle_enabled=%t, got %t", expectedEnabled, *current.ThrottleEnabled)
+		}
+
+		if *current.NodeCapacity != expectedNodeCapacity {
+			return fmt.Errorf("expected node_capacity=%d, got %d", expectedNodeCapacity, *current.NodeCapacity)
 		}
 
 		return nil

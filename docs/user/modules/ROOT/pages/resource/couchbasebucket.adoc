@@ -1067,7 +1067,7 @@ This field is available in Couchbase Server 7.0.0 and later.
 
 *Type*: `integer`
 
-*Minimum*: `0`
+*Minimum*: `1`
 
 ==== Description
 
