@@ -2296,6 +2296,8 @@ type MemcachedGlobals struct {
 	MagmaFlusherThreadPercentage *int               `json:"magma_flusher_thread_percentage,omitempty" url:"magma_flusher_thread_percentage,omitempty"`
 	ThrottleEnabled              *bool              `json:"throttle_enabled,omitempty" url:"throttle_enabled,omitempty"`
 	NodeCapacity                 *uint64            `json:"node_capacity,omitempty" url:"node_capacity,omitempty"`
+	ReadUnitSize                 *int64             `json:"read_unit_size,omitempty" url:"read_unit_size,omitempty"`
+	WriteUnitSize                *int64             `json:"write_unit_size,omitempty" url:"write_unit_size,omitempty"`
 }
 
 type AnalyticsSettings struct {

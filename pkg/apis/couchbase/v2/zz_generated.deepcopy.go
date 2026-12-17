@@ -5364,6 +5364,16 @@ func (in *KVThrottleSettings) DeepCopyInto(out *KVThrottleSettings) {
 		*out = new(int64)
 		**out = **in
 	}
+	if in.ReadUnitSize != nil {
+		in, out := &in.ReadUnitSize, &out.ReadUnitSize
+		*out = new(int64)
+		**out = **in
+	}
+	if in.WriteUnitSize != nil {
+		in, out := &in.WriteUnitSize, &out.WriteUnitSize
+		*out = new(int64)
+		**out = **in
+	}
 	return
 }
 

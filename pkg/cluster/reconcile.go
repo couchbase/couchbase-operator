@@ -1041,17 +1041,21 @@ func (c *Cluster) applyKVThrottleSettings(requested *couchbaseutil.MemcachedGlob
 
 // setKVThrottleSettings copies the user's KV rate limiting values onto the settings
 // we send to the server. Anything the user left out or removed goes back to the server
-// default, which is throttling off and unlimited node capacity. We have to send the
-// defaults, because the server keeps the old value of any setting we leave out.
+// default, which is throttling off, unlimited node capacity, and unit sizes of 4096 bytes
+// for reads and 1024 bytes for writes. We have to send the defaults, because the server
+// keeps the old value of any setting we leave out.
 func setKVThrottleSettings(requested *couchbaseutil.MemcachedGlobals, kvThrottle *couchbasev2.KVThrottleSettings) {
 	// Nothing was ever set on the server and the user does not want anything,
 	// so there is nothing to reset.
-	if kvThrottle == nil && requested.ThrottleEnabled == nil && requested.NodeCapacity == nil {
+	if kvThrottle == nil && requested.ThrottleEnabled == nil && requested.NodeCapacity == nil &&
+		requested.ReadUnitSize == nil && requested.WriteUnitSize == nil {
 		return
 	}
 
 	enabled := false
 	nodeCapacity := uint64(math.MaxUint64)
+	readUnitSize := int64(4096)
+	writeUnitSize := int64(1024)
 
 	if kvThrottle != nil {
 		if kvThrottle.Enabled != nil {
@@ -1061,10 +1065,20 @@ func setKVThrottleSettings(requested *couchbaseutil.MemcachedGlobals, kvThrottle
 		if kvThrottle.NodeCapacity != nil {
 			nodeCapacity = uint64(*kvThrottle.NodeCapacity)
 		}
+
+		if kvThrottle.ReadUnitSize != nil {
+			readUnitSize = *kvThrottle.ReadUnitSize
+		}
+
+		if kvThrottle.WriteUnitSize != nil {
+			writeUnitSize = *kvThrottle.WriteUnitSize
+		}
 	}
 
 	requested.ThrottleEnabled = &enabled
 	requested.NodeCapacity = &nodeCapacity
+	requested.ReadUnitSize = &readUnitSize
+	requested.WriteUnitSize = &writeUnitSize
 }
 
 func (c *Cluster) reconcileResourceManagementSettings() error {

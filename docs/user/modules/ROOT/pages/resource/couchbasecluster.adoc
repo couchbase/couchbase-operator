@@ -99,6 +99,8 @@ The following is an example resource, depicting the overall structure and any de
       <<couchbaseclusters-spec-cluster-data-kvthrottle,kvThrottle>>:
         <<couchbaseclusters-spec-cluster-data-kvthrottle-enabled,enabled>>: false
         <<couchbaseclusters-spec-cluster-data-kvthrottle-nodecapacity,nodeCapacity>>: 0
+        <<couchbaseclusters-spec-cluster-data-kvthrottle-readunitsize,readUnitSize>>: 0
+        <<couchbaseclusters-spec-cluster-data-kvthrottle-writeunitsize,writeUnitSize>>: 0
       <<couchbaseclusters-spec-cluster-data-magmaflusherthreadpercentage,magmaFlusherThreadPercentage>>: 0
       <<couchbaseclusters-spec-cluster-data-minreplicascount,minReplicasCount>>: 0
       <<couchbaseclusters-spec-cluster-data-noniothreads,nonIOThreads>>: 0
@@ -1759,6 +1761,47 @@ It must be
 greater than or equal to the sum of all bucket's throttleReserved values.
 Leaving it unset
 means unlimited (no cluster wide cap), which matches the behaviour when the feature is off.
+
+=== couchbaseclusters.spec.cluster.data.kvThrottle.readUnitSize
+
+==== Constraints
+
+*Type*: `integer`
+
+*Minimum*: `1`
+
+*Maximum*: `2147483647`
+
+==== Description
+
+ReadUnitSize is the number of bytes in one read unit.
+A read is charged one unit for
+every readUnitSize bytes, rounded up.
+Changing it changes how much traffic every
+nodeCapacity, throttleReserved and throttleHardLimit value allows.
+Defaults to 4096.
+This field is available in Couchbase Server 8.5.0 and later.
+
+=== couchbaseclusters.spec.cluster.data.kvThrottle.writeUnitSize
+
+==== Constraints
+
+*Type*: `integer`
+
+*Minimum*: `1`
+
+*Maximum*: `2147483647`
+
+==== Description
+
+WriteUnitSize is the number of bytes in one write unit.
+A write is charged one unit for
+every writeUnitSize bytes, rounded up, and a durable write counts double.
+Changing it
+changes how much traffic every nodeCapacity, throttleReserved and throttleHardLimit
+value allows.
+Defaults to 1024.
+This field is available in Couchbase Server 8.5.0 and later.
 
 === couchbaseclusters.spec.cluster.data.magmaFlusherThreadPercentage
 

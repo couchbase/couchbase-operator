@@ -276,12 +276,13 @@ func TestGatherEphemeralBucketsKVThrottle(t *testing.T) {
 // throttling set is left alone.
 func TestSetKVThrottleSettings(t *testing.T) {
 	on, off := true, false
-	capacity := int64(10000)
+	capacity, readSize, writeSize := int64(10000), int64(8192), int64(2048)
+	defaultRead, defaultWrite := int64(4096), int64(1024)
 
 	neverSet := couchbaseutil.MemcachedGlobals{}
-	onWithCapacity := couchbaseutil.MemcachedGlobals{ThrottleEnabled: &on, NodeCapacity: uint64Ptr(10000)}
-	onUnlimited := couchbaseutil.MemcachedGlobals{ThrottleEnabled: &on, NodeCapacity: uint64Ptr(math.MaxUint64)}
-	offUnlimited := couchbaseutil.MemcachedGlobals{ThrottleEnabled: &off, NodeCapacity: uint64Ptr(math.MaxUint64)}
+	allSet := couchbaseutil.MemcachedGlobals{ThrottleEnabled: &on, NodeCapacity: uint64Ptr(10000), ReadUnitSize: &readSize, WriteUnitSize: &writeSize}
+	onDefaults := couchbaseutil.MemcachedGlobals{ThrottleEnabled: &on, NodeCapacity: uint64Ptr(math.MaxUint64), ReadUnitSize: &defaultRead, WriteUnitSize: &defaultWrite}
+	offDefaults := couchbaseutil.MemcachedGlobals{ThrottleEnabled: &off, NodeCapacity: uint64Ptr(math.MaxUint64), ReadUnitSize: &defaultRead, WriteUnitSize: &defaultWrite}
 
 	testcases := []struct {
 		name       string
@@ -292,26 +293,32 @@ func TestSetKVThrottleSettings(t *testing.T) {
 		{
 			name:       "values set by the user are used",
 			server:     neverSet,
-			kvThrottle: &couchbasev2.KVThrottleSettings{Enabled: &on, NodeCapacity: &capacity},
-			expected:   onWithCapacity,
+			kvThrottle: &couchbasev2.KVThrottleSettings{Enabled: &on, NodeCapacity: &capacity, ReadUnitSize: &readSize, WriteUnitSize: &writeSize},
+			expected:   allSet,
 		},
 		{
-			name:       "removing nodeCapacity goes back to unlimited",
-			server:     onWithCapacity,
+			name:       "removing the values goes back to the defaults",
+			server:     allSet,
 			kvThrottle: &couchbasev2.KVThrottleSettings{Enabled: &on},
-			expected:   onUnlimited,
+			expected:   onDefaults,
 		},
 		{
-			name:       "removing kvThrottle turns throttling off and goes back to unlimited",
-			server:     onWithCapacity,
+			name:       "removing kvThrottle turns throttling off and goes back to the defaults",
+			server:     allSet,
 			kvThrottle: nil,
-			expected:   offUnlimited,
+			expected:   offDefaults,
+		},
+		{
+			name:       "a unit size set outside the CR goes back to the default",
+			server:     couchbaseutil.MemcachedGlobals{ReadUnitSize: &readSize},
+			kvThrottle: nil,
+			expected:   offDefaults,
 		},
 		{
 			name:       "nothing changes once the server has the defaults",
-			server:     offUnlimited,
+			server:     offDefaults,
 			kvThrottle: nil,
-			expected:   offUnlimited,
+			expected:   offDefaults,
 		},
 		{
 			name:       "a server that never had throttling set is left alone",
@@ -332,6 +339,14 @@ func TestSetKVThrottleSettings(t *testing.T) {
 
 			if !reflect.DeepEqual(requested.NodeCapacity, tc.expected.NodeCapacity) {
 				t.Errorf("node_capacity: expected %v, got %v", derefUint64(tc.expected.NodeCapacity), derefUint64(requested.NodeCapacity))
+			}
+
+			if !reflect.DeepEqual(requested.ReadUnitSize, tc.expected.ReadUnitSize) {
+				t.Errorf("read_unit_size does not match the expected value")
+			}
+
+			if !reflect.DeepEqual(requested.WriteUnitSize, tc.expected.WriteUnitSize) {
+				t.Errorf("write_unit_size does not match the expected value")
 			}
 		})
 	}

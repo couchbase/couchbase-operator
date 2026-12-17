@@ -1287,30 +1287,44 @@ func TestModifyDataServiceSettings(t *testing.T) {
 	} else if after85 {
 		// KV rate limiting cluster level settings. Enable throttling and set a node capacity, then
 		// check the server reports the same values back via the memcached global settings endpoint.
-		nodeCapacity := int64(10000)
+		nodeCapacity, readUnitSize, writeUnitSize := int64(10000), int64(8192), int64(2048)
 		e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().Add("/spec/cluster/data", &couchbasev2.CouchbaseClusterDataSettings{
-			KVThrottle: &couchbasev2.KVThrottleSettings{Enabled: util.BoolPtr(true), NodeCapacity: &nodeCapacity},
+			KVThrottle: &couchbasev2.KVThrottleSettings{Enabled: util.BoolPtr(true), NodeCapacity: &nodeCapacity, ReadUnitSize: &readUnitSize, WriteUnitSize: &writeUnitSize},
 		}), time.Minute)
 		e2eutil.MustVerifyKVThrottleSettings(t, kubernetes, cluster, true, 10000, 2*time.Minute)
+		e2eutil.MustVerifyKVUnitSizes(t, kubernetes, cluster, 8192, 2048, 2*time.Minute)
 
-		// Removing nodeCapacity goes back to unlimited, and throttling stays on.
-		e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().Remove("/spec/cluster/data/kvThrottle/nodeCapacity"), time.Minute)
+		// Changing the unit sizes updates them on the server.
+		e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().
+			Replace("/spec/cluster/data/kvThrottle/readUnitSize", 16384).
+			Replace("/spec/cluster/data/kvThrottle/writeUnitSize", 4096), time.Minute)
+		e2eutil.MustVerifyKVUnitSizes(t, kubernetes, cluster, 16384, 4096, 2*time.Minute)
+
+		// Removing nodeCapacity and the unit sizes goes back to the defaults, and throttling stays on.
+		e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().
+			Remove("/spec/cluster/data/kvThrottle/nodeCapacity").
+			Remove("/spec/cluster/data/kvThrottle/readUnitSize").
+			Remove("/spec/cluster/data/kvThrottle/writeUnitSize"), time.Minute)
 		e2eutil.MustVerifyKVThrottleSettings(t, kubernetes, cluster, true, math.MaxUint64, 2*time.Minute)
+		e2eutil.MustVerifyKVUnitSizes(t, kubernetes, cluster, 4096, 1024, 2*time.Minute)
 
 		// Removing kvThrottle turns throttling off as well.
 		e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().Remove("/spec/cluster/data/kvThrottle"), time.Minute)
 		e2eutil.MustVerifyKVThrottleSettings(t, kubernetes, cluster, false, math.MaxUint64, 2*time.Minute)
+		e2eutil.MustVerifyKVUnitSizes(t, kubernetes, cluster, 4096, 1024, 2*time.Minute)
 
-		// Set both again, then remove the whole data block.
+		// Set them all again, then remove the whole data block.
 		e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().Add("/spec/cluster/data", &couchbasev2.CouchbaseClusterDataSettings{
-			KVThrottle: &couchbasev2.KVThrottleSettings{Enabled: util.BoolPtr(true), NodeCapacity: &nodeCapacity},
+			KVThrottle: &couchbasev2.KVThrottleSettings{Enabled: util.BoolPtr(true), NodeCapacity: &nodeCapacity, ReadUnitSize: &readUnitSize, WriteUnitSize: &writeUnitSize},
 		}), time.Minute)
 		e2eutil.MustVerifyKVThrottleSettings(t, kubernetes, cluster, true, 10000, 2*time.Minute)
+		e2eutil.MustVerifyKVUnitSizes(t, kubernetes, cluster, 8192, 2048, 2*time.Minute)
 
 		e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().Remove("/spec/cluster/data"), time.Minute)
 		e2eutil.MustVerifyKVThrottleSettings(t, kubernetes, cluster, false, math.MaxUint64, 2*time.Minute)
+		e2eutil.MustVerifyKVUnitSizes(t, kubernetes, cluster, 4096, 1024, 2*time.Minute)
 
-		numPatches += 5
+		numPatches += 6
 	}
 
 	// Check the events match what we expect:

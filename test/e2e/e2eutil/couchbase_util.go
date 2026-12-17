@@ -1792,6 +1792,37 @@ func MustVerifyKVThrottleSettings(t *testing.T, k8s *types.Cluster, cluster *cou
 	}
 }
 
+// MustVerifyKVUnitSizes checks that the KV rate limiting unit sizes (read_unit_size and
+// write_unit_size) are set correctly on the server.
+func MustVerifyKVUnitSizes(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, expectedRead, expectedWrite int64, timeout time.Duration) {
+	callback := func() error {
+		client, err := CreateAdminConsoleClient(k8s, cluster)
+		if err != nil {
+			return err
+		}
+
+		current := couchbaseutil.MemcachedGlobals{}
+
+		if err := couchbaseutil.GetMemcachedGlobalSettings(&current).On(client.client, client.host); err != nil {
+			return err
+		}
+
+		if current.ReadUnitSize == nil || current.WriteUnitSize == nil {
+			return fmt.Errorf("expected read_unit_size and write_unit_size to be set on the server")
+		}
+
+		if *current.ReadUnitSize != expectedRead || *current.WriteUnitSize != expectedWrite {
+			return fmt.Errorf("expected read_unit_size=%d and write_unit_size=%d, got %d and %d", expectedRead, expectedWrite, *current.ReadUnitSize, *current.WriteUnitSize)
+		}
+
+		return nil
+	}
+
+	if err := retryutil.RetryFor(timeout, callback); err != nil {
+		Die(t, err)
+	}
+}
+
 // MustVerifyFileBasedRebalanceEnabled checks that the cluster wide Data Service file based rebalance
 // switch, which users set with the cao.couchbase.com/dataServiceFileBasedRebalanceEnabled annotation,
 // has reached the server.

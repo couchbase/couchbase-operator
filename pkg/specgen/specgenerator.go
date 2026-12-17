@@ -13,6 +13,7 @@ package specgen
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -250,6 +251,8 @@ func (s *SpecGenerator) applyMemcachedSettings() error {
 		clusterDataSettings.AuxIOThreads = mcdSettings.NumAuxIOThreads.FixedVal
 	}
 
+	clusterDataSettings.KVThrottle = getKVThrottleSettings(mcdSettings)
+
 	s.cluster.ClusterSettings.Data = clusterDataSettings
 
 	dataSettings := couchbaseutil.DataServiceSettings{}
@@ -260,6 +263,30 @@ func (s *SpecGenerator) applyMemcachedSettings() error {
 	s.cluster.ClusterSettings.Data.MinReplicasCount = dataSettings.MinReplicasCount
 
 	return nil
+}
+
+// getKVThrottleSettings returns the KV rate limiting settings of the server, or nil if
+// none were ever set.
+func getKVThrottleSettings(settings couchbaseutil.MemcachedGlobals) *couchbasev2.KVThrottleSettings {
+	if settings.ThrottleEnabled == nil && settings.NodeCapacity == nil &&
+		settings.ReadUnitSize == nil && settings.WriteUnitSize == nil {
+		return nil
+	}
+
+	kvThrottle := &couchbasev2.KVThrottleSettings{
+		Enabled:       settings.ThrottleEnabled,
+		ReadUnitSize:  settings.ReadUnitSize,
+		WriteUnitSize: settings.WriteUnitSize,
+	}
+
+	// The server uses the largest uint64 to mean unlimited. That does not fit in the CR,
+	// where leaving nodeCapacity out means the same thing.
+	if settings.NodeCapacity != nil && *settings.NodeCapacity <= math.MaxInt64 {
+		nodeCapacity := int64(*settings.NodeCapacity)
+		kvThrottle.NodeCapacity = &nodeCapacity
+	}
+
+	return kvThrottle
 }
 
 func (s *SpecGenerator) applyIndexSettings() error {

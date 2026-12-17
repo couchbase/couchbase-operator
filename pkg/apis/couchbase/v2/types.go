@@ -5456,8 +5456,8 @@ type DiskUsageLimit struct {
 }
 
 // KVThrottleSettings configures cluster wide KV throughput rate limiting. Throughput is measured
-// in "units" per second, a unit is 4096 bytes for a read and 1024 bytes for a write, and a durable
-// write counts double. Per bucket reservations and hard limits are configured with
+// in "units" per second. The size of a unit is set with readUnitSize and writeUnitSize, and a
+// durable write counts double. Per bucket reservations and hard limits are configured with
 // spec.throttleReserved and spec.throttleHardLimit on the bucket resources.
 type KVThrottleSettings struct {
 	// Enabled turns KV throughput throttling on for the whole cluster. Per bucket reserved and
@@ -5472,6 +5472,23 @@ type KVThrottleSettings struct {
 	// means unlimited (no cluster wide cap), which matches the behaviour when the feature is off.
 	// +kubebuilder:validation:Minimum=1
 	NodeCapacity *int64 `json:"nodeCapacity,omitempty"`
+
+	// ReadUnitSize is the number of bytes in one read unit. A read is charged one unit for
+	// every readUnitSize bytes, rounded up. Changing it changes how much traffic every
+	// nodeCapacity, throttleReserved and throttleHardLimit value allows. Defaults to 4096.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=2147483647
+	// +couchbase:version:minimum=8.5.0
+	ReadUnitSize *int64 `json:"readUnitSize,omitempty"`
+
+	// WriteUnitSize is the number of bytes in one write unit. A write is charged one unit for
+	// every writeUnitSize bytes, rounded up, and a durable write counts double. Changing it
+	// changes how much traffic every nodeCapacity, throttleReserved and throttleHardLimit
+	// value allows. Defaults to 1024.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=2147483647
+	// +couchbase:version:minimum=8.5.0
+	WriteUnitSize *int64 `json:"writeUnitSize,omitempty"`
 }
 
 // DatabaseFragmentationThreshold lists triggers for when database compaction should start.
