@@ -821,7 +821,7 @@ func TestValidateSnapshotBackupRunUsesRunLimits(t *testing.T) {
 	}{
 		{
 			name:     "run's own maxSkew is used",
-			maxSkew:  &metav1.Duration{Duration: 5 * time.Minute},
+			maxSkew:  &metav1.Duration{Duration: 10 * time.Second},
 			expected: snapshotBackupRunReasonClusterStateUnknown,
 		},
 		{
@@ -845,7 +845,7 @@ func TestValidateSnapshotBackupRunUsesRunLimits(t *testing.T) {
 				return object
 			}
 
-			// Taken 1m apart, and long enough ago that the cluster state isn't read.
+			// Taken 8s apart, and long enough ago that the cluster state isn't read.
 			dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
 				runtime.NewScheme(),
 				map[schema.GroupVersionResource]string{
@@ -853,7 +853,7 @@ func TestValidateSnapshotBackupRunUsesRunLimits(t *testing.T) {
 					volumeGroupSnapshotGVR: "VolumeGroupSnapshotList",
 				},
 				snapshot("test-run-a", now.Add(-3*time.Minute)),
-				snapshot("test-run-b", now.Add(-2*time.Minute)),
+				snapshot("test-run-b", now.Add(-3*time.Minute+8*time.Second)),
 			)
 
 			run := &couchbasev2.CouchbaseSnapshotBackupRun{

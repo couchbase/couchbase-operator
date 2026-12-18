@@ -1056,7 +1056,7 @@ func snapshotBackupRunStart(run *couchbasev2.CouchbaseSnapshotBackupRun) time.Ti
 // Used for a run taken before the run recorded its own limits. They match the CRD defaults.
 const (
 	defaultSnapshotBackupReadyTimeout = 2 * time.Hour
-	defaultSnapshotBackupMaxSkew      = 10 * time.Second
+	defaultSnapshotBackupMaxSkew      = 5 * time.Second
 )
 
 // validateSnapshotBackupRuns decides the outcome of each of the cluster's InProgress runs.

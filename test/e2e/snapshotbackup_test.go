@@ -43,15 +43,15 @@ var volumeSnapshotGVR = schema.GroupVersionResource{Group: "snapshot.storage.k8s
 var volumeGroupSnapshotGVR = schema.GroupVersionResource{Group: "groupsnapshot.storage.k8s.io", Version: "v1beta1", Resource: "volumegroupsnapshots"}
 
 // snapshotBackupSpec returns a snapshot backup spec with every field set, since unset
-// durations are sent as 0s and the CRD defaults don't apply. maxSkew is wide because the
-// test driver can take over a minute between snapshots.
+// durations are sent as 0s and the CRD defaults don't apply. maxSkew is the most allowed,
+// to give the test driver room.
 func snapshotBackupSpec(schedule string) *couchbasev2.CouchbaseSnapshotBackupSpec {
 	maxRetries := int32(3)
 
 	return &couchbasev2.CouchbaseSnapshotBackupSpec{
 		Schedule:                schedule,
 		VolumeSnapshotClassName: framework.Global.VolumeSnapshotClassName,
-		MaxSkew:                 metav1.Duration{Duration: 5 * time.Minute},
+		MaxSkew:                 metav1.Duration{Duration: 10 * time.Second},
 		MaxRetries:              &maxRetries,
 		RetryInterval:           metav1.Duration{Duration: time.Minute},
 		ReadyTimeout:            metav1.Duration{Duration: 10 * time.Minute},

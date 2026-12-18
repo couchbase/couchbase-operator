@@ -87,7 +87,7 @@ The following is an example resource, depicting the overall structure and any de
   <<couchbasebackups-spec-size,size>>: 20Gi
   <<couchbasebackups-spec-snapshotbackup,snapshotBackup>>:
     <<couchbasebackups-spec-snapshotbackup-maxretries,maxRetries>>: 3
-    <<couchbasebackups-spec-snapshotbackup-maxskew,maxSkew>>: 10s
+    <<couchbasebackups-spec-snapshotbackup-maxskew,maxSkew>>: 5s
     <<couchbasebackups-spec-snapshotbackup-readytimeout,readyTimeout>>: 2h
     <<couchbasebackups-spec-snapshotbackup-retryinterval,retryInterval>>: 5m
     <<couchbasebackups-spec-snapshotbackup-schedule,schedule>>: ""
@@ -1101,7 +1101,7 @@ This field defaults to 3.
 
 *Type*: `string`
 
-*Default*: `10s`
+*Default*: `5s`
 
 ==== Description
 
@@ -1111,6 +1111,7 @@ per node).
 If the time between the earliest and latest snapshot exceeds this, the
 volumes were not captured close enough together to be trusted as one consistent set,
 and the run is marked invalid and discarded.
+It can be at most 10s.
 
 === couchbasebackups.spec.snapshotBackup.readyTimeout
 

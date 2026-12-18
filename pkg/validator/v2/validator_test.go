@@ -1911,6 +1911,12 @@ func TestCheckConstraintsSnapshotBackup(t *testing.T) {
 			expectedErr: "maxSkew",
 		},
 		{
+			name:        "max skew over 10 seconds",
+			backupName:  "snap-backup",
+			change:      func(s *couchbasev2.CouchbaseSnapshotBackupSpec) { s.MaxSkew = metav1.Duration{Duration: 11 * time.Second} },
+			expectedErr: "cannot be more than 10s",
+		},
+		{
 			name:        "zero ready timeout",
 			backupName:  "snap-backup",
 			change:      func(s *couchbasev2.CouchbaseSnapshotBackupSpec) { s.ReadyTimeout = metav1.Duration{} },

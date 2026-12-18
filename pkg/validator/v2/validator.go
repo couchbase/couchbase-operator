@@ -5990,6 +5990,10 @@ func validateCronJobString(schedule *couchbasev2.CouchbaseBackupSchedule, name s
 // the run's snapshots, which k8s limits to 63 characters.
 const maxSnapshotBackupNameLength = 57
 
+// maxSnapshotBackupMaxSkew is the largest gap allowed between the first and last snapshot of
+// a run.
+const maxSnapshotBackupMaxSkew = 10 * time.Second
+
 // checkConstraintsSnapshotBackup checks a backup that uses spec.snapshotBackup.
 func checkConstraintsSnapshotBackup(v *types.Validator, backup *couchbasev2.CouchbaseBackup) error {
 	var errs []error
@@ -6015,6 +6019,10 @@ func checkConstraintsSnapshotBackup(v *types.Validator, backup *couchbasev2.Couc
 
 	if snapshotBackup.MaxSkew.Duration < 0 {
 		errs = append(errs, fmt.Errorf("spec.snapshotBackup.maxSkew %s cannot be negative", snapshotBackup.MaxSkew.Duration))
+	}
+
+	if snapshotBackup.MaxSkew.Duration > maxSnapshotBackupMaxSkew {
+		errs = append(errs, fmt.Errorf("spec.snapshotBackup.maxSkew %s cannot be more than %s", snapshotBackup.MaxSkew.Duration, maxSnapshotBackupMaxSkew))
 	}
 
 	// A zero timeout would mark every run Invalid the moment it starts.

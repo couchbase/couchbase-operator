@@ -564,8 +564,8 @@ type CouchbaseSnapshotBackupSpec struct {
 	// the last one, measured across every volume of every member (not grouped or averaged
 	// per node). If the time between the earliest and latest snapshot exceeds this, the
 	// volumes were not captured close enough together to be trusted as one consistent set,
-	// and the run is marked invalid and discarded.
-	// +kubebuilder:default="10s"
+	// and the run is marked invalid and discarded. It can be at most 10s.
+	// +kubebuilder:default="5s"
 	MaxSkew metav1.Duration `json:"maxSkew,omitempty"`
 
 	// MaxRetries is how many times a run that ends up Invalid is tried again, before waiting
