@@ -7601,7 +7601,7 @@ func CheckImmutableFieldsEncryptionKey(prev, current *couchbasev2.CouchbaseEncry
 
 	// Couchbase Server refuses to change these once the key exists.
 	if current.Spec.KeyType == couchbasev2.CouchbaseEncryptionKeyTypeVault && current.Spec.VaultKey != nil && prev.Spec.VaultKey != nil {
-		if current.Spec.VaultKey.URL != prev.Spec.VaultKey.URL {
+		if earutil.VaultURL(current.Spec.VaultKey.URL) != earutil.VaultURL(prev.Spec.VaultKey.URL) {
 			return fmt.Errorf("vault url cannot be changed")
 		}
 
@@ -7609,7 +7609,7 @@ func CheckImmutableFieldsEncryptionKey(prev, current *couchbasev2.CouchbaseEncry
 			return fmt.Errorf("vault keyName cannot be changed")
 		}
 
-		if current.Spec.VaultKey.MountPath != prev.Spec.VaultKey.MountPath {
+		if earutil.VaultMountPath(current.Spec.VaultKey.MountPath) != earutil.VaultMountPath(prev.Spec.VaultKey.MountPath) {
 			return fmt.Errorf("vault mountPath cannot be changed")
 		}
 	}

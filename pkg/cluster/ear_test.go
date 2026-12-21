@@ -936,7 +936,7 @@ func TestKeepMasterPasswordEntries(t *testing.T) {
 	}, requested)
 }
 
-// TestVaultKeyData checks that a Vault key's settings are sent to the server as written.
+// TestVaultKeyData checks that a Vault key's settings are sent to the server.
 func TestVaultKeyData(t *testing.T) {
 	vault := &couchbasev2.CouchbaseEncryptionKeyVault{
 		URL:         "https://vault:8200",
@@ -951,6 +951,19 @@ func TestVaultKeyData(t *testing.T) {
 	assert.Equal(t, "mykey", data.KeyName)
 	assert.Equal(t, "/transit", data.MountPath)
 	assert.Equal(t, 30000, data.ReqTimeoutMs)
+}
+
+// TestVaultKeyDataMatchesServer checks that the URL and mount path are sent the way
+// the server stores them, so the key isn't saved again on every reconcile.
+func TestVaultKeyDataMatchesServer(t *testing.T) {
+	data := vaultKeyData(&couchbasev2.CouchbaseEncryptionKeyVault{
+		URL:       "https://vault:8200/",
+		KeyName:   "mykey",
+		MountPath: "transit",
+	})
+
+	assert.Equal(t, "https://vault:8200", data.VaultURL)
+	assert.Equal(t, "/transit", data.MountPath)
 }
 
 // TestGCPKeyData checks a Google Cloud key's settings are sent to the server

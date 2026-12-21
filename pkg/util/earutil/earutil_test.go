@@ -254,3 +254,28 @@ func TestMinimumServerVersionForKeyType(t *testing.T) {
 		assert.Equal(t, want, MinimumServerVersionForKeyType(keyType), keyType)
 	}
 }
+
+// TestVaultURLAndMountPath checks the URL and mount path are written the way
+// Couchbase Server 8.5 stores them.
+func TestVaultURLAndMountPath(t *testing.T) {
+	urls := map[string]string{
+		"https://vault:8200":  "https://vault:8200",
+		"https://vault:8200/": "https://vault:8200",
+	}
+
+	for in, want := range urls {
+		assert.Equal(t, want, VaultURL(in), in)
+	}
+
+	mountPaths := map[string]string{
+		"/transit":  "/transit",
+		"transit":   "/transit",
+		"/transit/": "/transit",
+		"transit/":  "/transit",
+		"a/b":       "/a/b",
+	}
+
+	for in, want := range mountPaths {
+		assert.Equal(t, want, VaultMountPath(in), in)
+	}
+}

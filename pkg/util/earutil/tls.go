@@ -11,6 +11,8 @@ licenses/APL2.txt.
 package earutil
 
 import (
+	"strings"
+
 	couchbasev2 "github.com/couchbase/couchbase-operator/pkg/apis/couchbase/v2"
 )
 
@@ -48,4 +50,17 @@ func VaultTLSClient(vault *couchbasev2.CouchbaseEncryptionKeyVault) TLSClient {
 		VerifyWithCouchbaseCA: vault.VerifyWithCouchbaseCA,
 		ClientSecret:          vault.ClientSecret,
 	}
+}
+
+// VaultURL returns a Vault URL the way Couchbase Server stores it, without a
+// trailing slash.
+func VaultURL(url string) string {
+	return strings.TrimSuffix(url, "/")
+}
+
+// VaultMountPath returns a Vault mount path the way Couchbase Server stores it,
+// with one leading slash and no trailing slash, so "transit" and "/transit/"
+// are both "/transit".
+func VaultMountPath(path string) string {
+	return "/" + strings.Trim(path, "/")
 }

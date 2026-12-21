@@ -1116,12 +1116,14 @@ func (c *Cluster) configureKMIPKey(encryptionKey *couchbaseutil.EncryptionKey, r
 }
 
 // vaultKeyData returns the server settings of a Vault key, apart from the client
-// certificate, key and passphrase, which come from its client secret.
+// certificate, key and passphrase, which come from its client secret. The URL and
+// mount path are written the way the server stores them, so that a CR written
+// differently is not seen as a change on every reconcile.
 func vaultKeyData(vault *couchbasev2.CouchbaseEncryptionKeyVault) *couchbaseutil.VaultKeyData {
 	return &couchbaseutil.VaultKeyData{
-		VaultURL:     vault.URL,
+		VaultURL:     earutil.VaultURL(vault.URL),
 		KeyName:      vault.KeyName,
-		MountPath:    vault.MountPath,
+		MountPath:    earutil.VaultMountPath(vault.MountPath),
 		ReqTimeoutMs: vault.TimeoutInMs,
 	}
 }
