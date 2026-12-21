@@ -146,6 +146,9 @@ const (
 
 	// Services mismatch.
 	EventReasonServicesMismatch = "ServicesMismatch"
+
+	// KV rate limiting.
+	EventReasonKVNodeCapacityHeld = "KVNodeCapacityHeld"
 )
 
 func EventReasonServicesMismatchEvent(cl *couchbasev2.CouchbaseCluster) *v1.Event {
@@ -153,6 +156,18 @@ func EventReasonServicesMismatchEvent(cl *couchbasev2.CouchbaseCluster) *v1.Even
 	event.Type = v1.EventTypeWarning
 	event.Reason = EventReasonServicesMismatch
 	event.Message = "Services mismatch in cluster"
+
+	return event
+}
+
+// KVNodeCapacityHeldEvent says nodeCapacity was not sent because the buckets on the
+// server reserve more than it.
+func KVNodeCapacityHeldEvent(cl *couchbasev2.CouchbaseCluster, nodeCapacity, reserved uint64) *v1.Event {
+	event := newClusterEvent(cl)
+	event.Type = v1.EventTypeWarning
+	event.Reason = EventReasonKVNodeCapacityHeld
+	event.Message = fmt.Sprintf("spec.cluster.data.kvThrottle.nodeCapacity %d is not applied yet, the buckets on the server reserve %d units/sec in total; "+
+		"it is applied once the total reserved fits, lower spec.throttleReserved on the buckets", nodeCapacity, reserved)
 
 	return event
 }

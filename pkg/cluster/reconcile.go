@@ -1041,7 +1041,9 @@ func (c *Cluster) reconcileMemcachedDataSettings() error {
 		}
 	}
 
-	c.applyKVThrottleSettings(&requested)
+	if err := c.applyKVThrottleSettings(&requested); err != nil {
+		return err
+	}
 
 	if reflect.DeepEqual(current, requested) {
 		return nil
@@ -1059,9 +1061,9 @@ func (c *Cluster) reconcileMemcachedDataSettings() error {
 
 // applyKVThrottleSettings works out the cluster level KV rate limiting settings
 // we want on the server. These are supported by Couchbase Server from 8.5.0.
-func (c *Cluster) applyKVThrottleSettings(requested *couchbaseutil.MemcachedGlobals) {
+func (c *Cluster) applyKVThrottleSettings(requested *couchbaseutil.MemcachedGlobals) error {
 	if !c.SupportsVersionFeatures("8.5.0") {
-		return
+		return nil
 	}
 
 	var kvThrottle *couchbasev2.KVThrottleSettings
@@ -1069,7 +1071,66 @@ func (c *Cluster) applyKVThrottleSettings(requested *couchbaseutil.MemcachedGlob
 		kvThrottle = data.KVThrottle
 	}
 
+	// requested still holds what the server has now, so save it before it changes.
+	currentCapacity := requested.NodeCapacity
+
 	setKVThrottleSettings(requested, kvThrottle)
+
+	// The server always accepts a raise, so only a lower value needs checking.
+	if !lowersNodeCapacity(currentCapacity, requested.NodeCapacity) {
+		return nil
+	}
+
+	reserved, err := c.reservedTotalOnServer()
+	if err != nil {
+		return err
+	}
+
+	// The server rejects a nodeCapacity below what the buckets reserve now. Keep the
+	// current value, so the other settings and the buckets still get updated. Once
+	// the buckets have lowered their reservation, a later loop sends the new value.
+	if *requested.NodeCapacity < reserved {
+		c.log.Info("Holding back KV node capacity", "cluster", c.namespacedName(),
+			"nodeCapacity", *requested.NodeCapacity, "reserved", reserved)
+		c.raiseEventCached(k8sutil.KVNodeCapacityHeldEvent(c.cluster, *requested.NodeCapacity, reserved))
+
+		requested.NodeCapacity = currentCapacity
+	}
+
+	return nil
+}
+
+// lowersNodeCapacity is true when wanted is lower than current. A server that never
+// had nodeCapacity set treats it as unlimited.
+func lowersNodeCapacity(current, wanted *uint64) bool {
+	if wanted == nil {
+		return false
+	}
+
+	if current == nil {
+		return *wanted < math.MaxUint64
+	}
+
+	return *wanted < *current
+}
+
+// reservedTotalOnServer adds up throttleReserved across every bucket on the server.
+// The server counts all of them, including buckets the Operator does not manage.
+func (c *Cluster) reservedTotalOnServer() (uint64, error) {
+	buckets := couchbaseutil.BucketList{}
+	if err := couchbaseutil.ListBuckets(&buckets).On(c.api, c.readyMembers()); err != nil {
+		return 0, err
+	}
+
+	var total uint64
+
+	for _, bucket := range buckets {
+		if bucket.ThrottleReserved != nil {
+			total += *bucket.ThrottleReserved
+		}
+	}
+
+	return total, nil
 }
 
 // setKVThrottleSettings copies the user's KV rate limiting values onto the settings

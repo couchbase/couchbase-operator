@@ -352,6 +352,33 @@ func TestSetKVThrottleSettings(t *testing.T) {
 	}
 }
 
+func TestLowersNodeCapacity(t *testing.T) {
+	unlimited := uint64(math.MaxUint64)
+
+	testcases := []struct {
+		name     string
+		current  *uint64
+		wanted   *uint64
+		expected bool
+	}{
+		{name: "nothing wanted", current: uint64Ptr(4000), wanted: nil, expected: false},
+		{name: "never set, now limited", current: nil, wanted: uint64Ptr(2000), expected: true},
+		{name: "never set, still unlimited", current: nil, wanted: &unlimited, expected: false},
+		{name: "lowered", current: uint64Ptr(4000), wanted: uint64Ptr(2000), expected: true},
+		{name: "raised", current: uint64Ptr(2000), wanted: uint64Ptr(4000), expected: false},
+		{name: "unchanged", current: uint64Ptr(3000), wanted: uint64Ptr(3000), expected: false},
+		{name: "unlimited to limited", current: &unlimited, wanted: uint64Ptr(3000), expected: true},
+	}
+
+	for _, tc := range testcases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := lowersNodeCapacity(tc.current, tc.wanted); got != tc.expected {
+				t.Errorf("expected %v, got %v", tc.expected, got)
+			}
+		})
+	}
+}
+
 func TestGatherBucketAutoCompactionSettings(t *testing.T) {
 	type expected struct {
 		settings      couchbaseutil.BucketAutoCompactionSettings

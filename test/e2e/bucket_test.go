@@ -565,6 +565,61 @@ func TestRaiseBucketThrottleReservedAboveHardLimit(t *testing.T) {
 	})
 }
 
+// TestKVNodeCapacityHeldUntilBucketsFit lowers nodeCapacity below what the buckets
+// reserve on the server. nodeCapacity is held back with a Warning event, other
+// changes still go through, and it is sent once the buckets fit.
+func TestKVNodeCapacityHeldUntilBucketsFit(t *testing.T) {
+	f := framework.Global
+
+	kubernetes, cleanup := f.SetupTest(t)
+	defer cleanup()
+
+	framework.Requires(t, kubernetes).CouchbaseBucket()
+
+	cbVersion := e2eutil.MustGetCouchbaseVersion(t, f.CouchbaseServerImage, f.CouchbaseServerImageVersion)
+	if isAtleast85, err := couchbaseutil.VersionAfter(cbVersion, "8.5.0"); err != nil {
+		e2eutil.Die(t, err)
+	} else if !isAtleast85 {
+		t.Skip("KV rate limiting requires Couchbase Server 8.5.0 or later")
+	}
+
+	// A bucket that reserves 6000, on a cluster with room for 10000.
+	reserved := int64(6000)
+	bucket := e2eutil.MustNewBucket(t, kubernetes, &couchbasev2.CouchbaseBucket{
+		ObjectMeta: metav1.ObjectMeta{Name: "throttle-held"},
+		Spec: couchbasev2.CouchbaseBucketSpec{
+			MemoryQuota:      e2espec.NewResourceQuantityMi(256),
+			ThrottleReserved: &reserved,
+		},
+	})
+	cluster := clusterOptions().WithEphemeralTopology(1).MustCreate(t, kubernetes)
+	e2eutil.MustWaitUntilBucketExists(t, kubernetes, cluster, bucket, time.Minute)
+
+	nodeCapacity := int64(10000)
+	e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().Add("/spec/cluster/data", &couchbasev2.CouchbaseClusterDataSettings{
+		KVThrottle: &couchbasev2.KVThrottleSettings{Enabled: to.Ptr(true), NodeCapacity: &nodeCapacity},
+	}), time.Minute)
+	e2eutil.MustVerifyKVThrottleSettings(t, kubernetes, cluster, true, 10000, 2*time.Minute)
+
+	// Lower nodeCapacity to 3000, below the 6000 reserved. It is held back with a
+	// Warning event, and the server keeps 10000.
+	e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().Replace("/spec/cluster/data/kvThrottle/nodeCapacity", 3000), time.Minute)
+	e2eutil.MustObserveClusterEvent(t, kubernetes, cluster, e2eutil.KVNodeCapacityHeldEvent(cluster, 3000, 6000), 2*time.Minute)
+	e2eutil.MustVerifyKVThrottleSettings(t, kubernetes, cluster, true, 10000, time.Minute)
+
+	// Other changes still go through.
+	bucket = e2eutil.MustPatchBucket(t, kubernetes, bucket, jsonpatch.NewPatchSet().Replace("/spec/compressionMode", couchbasev2.CouchbaseBucketCompressionModeActive), time.Minute)
+	e2eutil.MustPatchBucketInfo(t, kubernetes, cluster, bucket.GetName(), jsonpatch.NewPatchSet().Test("/CompressionMode", couchbaseutil.CompressionModeActive), time.Minute)
+
+	// Lower the bucket to 2000. The bucket goes first, then nodeCapacity follows
+	// on the next loop.
+	e2eutil.MustPatchBucket(t, kubernetes, bucket, jsonpatch.NewPatchSet().Replace("/spec/throttleReserved", 2000), time.Minute)
+
+	onServer := uint64(2000)
+	e2eutil.MustPatchBucketInfo(t, kubernetes, cluster, bucket.GetName(), jsonpatch.NewPatchSet().Test("/ThrottleReserved", &onServer), 2*time.Minute)
+	e2eutil.MustVerifyKVThrottleSettings(t, kubernetes, cluster, true, 3000, 2*time.Minute)
+}
+
 // TestBucketContinuousBackup tests that the operator sends per bucket continuous backup settings to
 // the server, and keeps sending the right thing when the user changes them.
 func TestBucketContinuousBackup(t *testing.T) {

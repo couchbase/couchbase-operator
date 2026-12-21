@@ -676,7 +676,72 @@ func (c *Cluster) GetBucketMemoryAllocations() ([]BucketMemoryAllocation, error)
 	return allocations, nil
 }
 
-func (c *Cluster) GetBucketsToUpdate() (map[couchbaseutil.Bucket]couchbaseutil.Bucket, error) {
+// BucketThrottleReservation holds, for one bucket, the throttleReserved the CR wants
+// and the throttleReserved the server has now.
+type BucketThrottleReservation struct {
+	// BucketName is the bucket name on the server.
+	BucketName string
+
+	// RequestedUnits is what the CR wants, in units per second.
+	RequestedUnits int64
+
+	// ReservedUnits is what the server has now, in units per second.
+	// It is 0 if the bucket is not on the server yet.
+	ReservedUnits int64
+
+	// Exists is true if the bucket is already on the server.
+	Exists bool
+}
+
+// GetBucketThrottleReservations returns, for every bucket of this cluster, what the
+// CR wants and what the server has now.
+func (c *Cluster) GetBucketThrottleReservations() ([]BucketThrottleReservation, error) {
+	requested, err := c.gatherBuckets()
+	if err != nil {
+		return nil, err
+	}
+
+	actual := couchbaseutil.BucketList{}
+	if err := couchbaseutil.ListBuckets(&actual).On(c.api, c.readyMembers()); err != nil {
+		return nil, err
+	}
+
+	reservations := make([]BucketThrottleReservation, 0, len(requested))
+
+	for _, r := range requested {
+		reservation := BucketThrottleReservation{
+			BucketName:     r.BucketName,
+			RequestedUnits: throttleReservedUnits(r.ThrottleReserved),
+		}
+
+		for _, a := range actual {
+			if a.BucketName != r.BucketName {
+				continue
+			}
+
+			reservation.Exists = true
+			reservation.ReservedUnits = throttleReservedUnits(a.ThrottleReserved)
+
+			break
+		}
+
+		reservations = append(reservations, reservation)
+	}
+
+	return reservations, nil
+}
+
+// throttleReservedUnits returns 0 when throttleReserved is not set, which happens
+// before 8.5.0 and on memcached buckets. The server treats it as 0 too.
+func throttleReservedUnits(reserved *uint64) int64 {
+	if reserved == nil {
+		return 0
+	}
+
+	return int64(*reserved)
+}
+
+func (c *Cluster) GetBucketsToUpdate()(map[couchbaseutil.Bucket]couchbaseutil.Bucket, error) {
 	updateBuckets := make(map[couchbaseutil.Bucket]couchbaseutil.Bucket)
 
 	requested, err := c.gatherBuckets()

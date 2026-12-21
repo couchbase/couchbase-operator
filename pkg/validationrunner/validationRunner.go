@@ -867,6 +867,7 @@ func ValidateBucketsInAbeyance(currentCluster *cluster.Cluster) []error {
 	var errs []error
 
 	errs = append(errs, rv.holdBucketsOverMemoryQuota(currentCluster)...)
+	errs = append(errs, rv.holdBucketsOverThrottleCapacity(currentCluster)...)
 	errs = append(errs, rv.holdBucketsBelowMinReplicas(cbCluster)...)
 	errs = append(errs, rv.holdBucketsMissingEncryptionKeys(cbCluster)...)
 	errs = append(errs, rv.holdBucketsMissingCredentials(cbCluster)...)
@@ -943,6 +944,29 @@ func (rv *reconcileValidator) holdBucketsOverMemoryQuota(currentCluster *cluster
 	}
 
 	return rv.markHeldBuckets(bucketsOverMemoryQuota(allocations, k8sutil.Megabytes(quota)),
+		unreconcilable.ReasonQuotaExceeded)
+}
+
+// holdBucketsOverThrottleCapacity holds any bucket whose throttleReserved would take
+// the total over nodeCapacity. The server rejects that, and without the hold every
+// step after buckets would stop too.
+func (rv *reconcileValidator) holdBucketsOverThrottleCapacity(currentCluster *cluster.Cluster) []error {
+	// No nodeCapacity means no limit, so there is nothing to hold.
+	data := currentCluster.GetCouchbaseCluster().Spec.ClusterSettings.Data
+	if data == nil || data.KVThrottle == nil || data.KVThrottle.NodeCapacity == nil {
+		return nil
+	}
+
+	reservations, err := currentCluster.GetBucketThrottleReservations()
+	if err != nil {
+		if isIndeterminateError(err) {
+			return nil
+		}
+
+		return []error{err}
+	}
+
+	return rv.markHeldBuckets(bucketsOverThrottleCapacity(reservations, *data.KVThrottle.NodeCapacity),
 		unreconcilable.ReasonQuotaExceeded)
 }
 
@@ -1062,6 +1086,58 @@ func bucketsOverMemoryQuota(allocations []cluster.BucketMemoryAllocation, quotaM
 			Message: fmt.Sprintf("bucket %s needs a further %dMi of the cluster's %dMi data service memory quota, of which only %dMi is unallocated; "+
 				"the Operator is holding this bucket until the total fits — raise spec.cluster.dataServiceMemoryQuota, or reduce another bucket's spec.memoryQuota",
 				allocation.BucketName, increase, quotaMB, max(headroom, 0)),
+		})
+	}
+
+	return held
+}
+
+// bucketsOverThrottleCapacity returns the buckets that want more throttleReserved
+// than nodeCapacity has room for.
+func bucketsOverThrottleCapacity(reservations []cluster.BucketThrottleReservation, nodeCapacity int64) []validationv2.UnreconcilableBucket {
+	// committed is the total the server has already given out.
+	var committed int64
+
+	pending := make([]cluster.BucketThrottleReservation, 0, len(reservations))
+
+	for _, reservation := range reservations {
+		if reservation.Exists {
+			committed += reservation.ReservedUnits
+		}
+
+		// Keeping or lowering is always fine. A new bucket that reserves 0 is fine too.
+		if reservation.RequestedUnits <= reservation.ReservedUnits {
+			continue
+		}
+
+		pending = append(pending, reservation)
+	}
+
+	if len(pending) == 0 {
+		return nil
+	}
+
+	// Go in name order, so the same bucket is held on every loop.
+	sort.Slice(pending, func(i, j int) bool { return pending[i].BucketName < pending[j].BucketName })
+
+	free := nodeCapacity - committed
+
+	var held []validationv2.UnreconcilableBucket
+
+	for _, reservation := range pending {
+		increase := reservation.RequestedUnits - reservation.ReservedUnits
+
+		if increase <= free {
+			free -= increase
+
+			continue
+		}
+
+		held = append(held, validationv2.UnreconcilableBucket{
+			BucketName: reservation.BucketName,
+			Message: fmt.Sprintf("bucket %s needs a further %d units/sec of the cluster's %d units/sec KV node capacity, of which only %d units/sec is unreserved; "+
+				"the Operator is holding this bucket until the total fits, raise spec.cluster.data.kvThrottle.nodeCapacity, or reduce another bucket's spec.throttleReserved",
+				reservation.BucketName, increase, nodeCapacity, max(free, 0)),
 		})
 	}
 

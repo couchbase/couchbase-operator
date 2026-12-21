@@ -509,6 +509,7 @@ func registerTests() {
 		framework.NewTestDef(TestEditDurableBucket).WithTags(TagSuiteP0),
 		framework.NewTestDef(TestEditEphemeralBucketKVThrottle).WithTags(TagSuiteP1),
 		framework.NewTestDef(TestRaiseBucketThrottleReservedAboveHardLimit).WithTags(TagSuiteP1),
+		framework.NewTestDef(TestKVNodeCapacityHeldUntilBucketsFit).WithTags(TagSuiteP1),
 		framework.NewTestDef(TestLoadDurableBucket).WithTags(TagSuiteP0),
 		framework.NewTestDef(TestBucketTTL).WithTags(TagSuiteP0, TagSuitePlatform),
 		framework.NewTestDef(TestBucketTTLUpdate).WithTags(TagSuiteP0),

@@ -18,12 +18,14 @@ import (
 
 	couchbasev2 "github.com/couchbase/couchbase-operator/pkg/apis/couchbase/v2"
 	opconstants "github.com/couchbase/couchbase-operator/pkg/util/constants"
+	"github.com/couchbase/couchbase-operator/pkg/util/couchbaseutil"
 	"github.com/couchbase/couchbase-operator/pkg/util/jsonpatch"
 	e2e_constants "github.com/couchbase/couchbase-operator/test/e2e/constants"
 	"github.com/couchbase/couchbase-operator/test/e2e/e2espec"
 	"github.com/couchbase/couchbase-operator/test/e2e/e2eutil"
 	"github.com/couchbase/couchbase-operator/test/e2e/framework"
 	"github.com/couchbase/couchbase-operator/test/e2e/types"
+	"github.com/couchbase/couchbase-operator/test/e2e/util"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -51,6 +53,8 @@ const (
 	hothBucket = "hoth"
 
 	alderaanBucket = "alderaan"
+
+	throttleBucket = "throttle-bucket"
 
 	kesselRunReplication = "kessel-run"
 
@@ -529,6 +533,67 @@ func TestUnreconcilableUserAuthSecretMissing(t *testing.T) {
 
 	e2eutil.MustWaitUntilUserExists(t, kubernetes, cluster, greedo, unreconcilableTimeout)
 	e2eutil.MustAssertFor(t, unreconcilableTimeout, conditionIs(greedoCondition, metav1.ConditionFalse, "Validated"))
+}
+
+// TestUnreconcilableBucketOverKVNodeCapacity raises a bucket's throttleReserved past
+// what nodeCapacity has room for. Only that bucket is held, marked Unreconcilable,
+// until there is room, and everything after buckets, like backups, still runs.
+func TestUnreconcilableBucketOverKVNodeCapacity(t *testing.T) {
+	f := framework.Global
+
+	kubernetes, cleanup := f.SetupTest(t)
+	defer cleanup()
+
+	cbVersion := e2eutil.MustGetCouchbaseVersion(t, f.CouchbaseServerImage, f.CouchbaseServerImageVersion)
+	if isAtleast85, err := couchbaseutil.VersionAfter(cbVersion, "8.5.0"); err != nil {
+		e2eutil.Die(t, err)
+	} else if !isAtleast85 {
+		t.Skip("KV rate limiting requires Couchbase Server 8.5.0 or later")
+	}
+
+	cluster := e2eutil.MustNewClusterFromSpec(t, kubernetes, clusterOptions().WithEphemeralTopology(1).Generate(kubernetes))
+	e2eutil.MustWaitClusterStatusHealthy(t, kubernetes, cluster, unreconcilableTimeout)
+
+	// Room for 2200 units/sec.
+	nodeCapacity := int64(2200)
+	e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().Add("/spec/cluster/data", &couchbasev2.CouchbaseClusterDataSettings{
+		KVThrottle: &couchbasev2.KVThrottleSettings{Enabled: util.BoolPtr(true), NodeCapacity: &nodeCapacity},
+	}), time.Minute)
+	e2eutil.MustVerifyKVThrottleSettings(t, kubernetes, cluster, true, 2200, unreconcilableTimeout)
+
+	// A bucket that reserves 500 of it.
+	reserved := int64(500)
+	bucket := newTestBucket(throttleBucket)
+	bucket.Spec.ThrottleReserved = &reserved
+
+	created := e2eutil.MustNewBucket(t, kubernetes, bucket)
+	e2eutil.MustWaitUntilBucketExists(t, kubernetes, cluster, created, unreconcilableTimeout)
+
+	onServer := uint64(500)
+	e2eutil.MustPatchBucketInfo(t, kubernetes, cluster, throttleBucket, jsonpatch.NewPatchSet().Test("/ThrottleReserved", &onServer), time.Minute)
+
+	// Ask for 2500, which takes the total past 2200. Only this bucket is held.
+	e2eutil.MustPatchBucket(t, kubernetes, created, jsonpatch.NewPatchSet().Replace("/spec/throttleReserved", 2500), time.Minute)
+
+	condition := func() (*metav1.Condition, error) { return bucketCondition(kubernetes, throttleBucket, cluster.Name) }
+	held := conditionIs(condition, metav1.ConditionTrue, "QuotaExceeded")
+
+	e2eutil.MustAssertFor(t, unreconcilableTimeout, held)
+	e2eutil.MustHoldFor(t, 3*requeueInterval, held)
+
+	// The server still has the old value.
+	e2eutil.MustPatchBucketInfo(t, kubernetes, cluster, throttleBucket, jsonpatch.NewPatchSet().Test("/ThrottleReserved", &onServer), time.Minute)
+
+	// Backups come after buckets, and are still created.
+	backup := e2eutil.NewFullBackup(e2eutil.DefaultSchedule()).MustCreate(t, kubernetes)
+	e2eutil.MustWaitForBackup(t, kubernetes, backup, 2*time.Minute)
+
+	// Make room, and the bucket goes through on its own.
+	e2eutil.MustPatchCluster(t, kubernetes, cluster, jsonpatch.NewPatchSet().Replace("/spec/cluster/data/kvThrottle/nodeCapacity", 4000), time.Minute)
+
+	onServer = 2500
+	e2eutil.MustPatchBucketInfo(t, kubernetes, cluster, throttleBucket, jsonpatch.NewPatchSet().Test("/ThrottleReserved", &onServer), unreconcilableTimeout)
+	e2eutil.MustAssertFor(t, unreconcilableTimeout, conditionIs(condition, metav1.ConditionFalse, "Validated"))
 }
 
 // newUserPasswordSecret builds a CouchbaseUser password secret, as a user would

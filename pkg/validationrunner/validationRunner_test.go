@@ -115,3 +115,83 @@ func TestBucketsOverMemoryQuota(t *testing.T) {
 		})
 	}
 }
+
+// reservation builds a cluster.BucketThrottleReservation for the table below.
+func reservation(name string, requested, reserved int64, exists bool) cluster.BucketThrottleReservation {
+	return cluster.BucketThrottleReservation{
+		BucketName:     name,
+		RequestedUnits: requested,
+		ReservedUnits:  reserved,
+		Exists:         exists,
+	}
+}
+
+func TestBucketsOverThrottleCapacity(t *testing.T) {
+	testcases := []struct {
+		name         string
+		nodeCapacity int64
+		reservations []cluster.BucketThrottleReservation
+		held         []string
+	}{
+		{
+			name:         "everything fits, nothing is held",
+			nodeCapacity: 2200,
+			reservations: []cluster.BucketThrottleReservation{reservation("a", 1000, 0, false), reservation("b", 1000, 0, false)},
+		},
+		{
+			name:         "a raise that does not fit is held",
+			nodeCapacity: 2200,
+			reservations: []cluster.BucketThrottleReservation{reservation("b1", 2500, 500, true), reservation("b2", 0, 0, true)},
+			held:         []string{"b1"},
+		},
+		{
+			name:         "the first raise that fits goes through, the next one is held",
+			nodeCapacity: 2200,
+			reservations: []cluster.BucketThrottleReservation{reservation("a", 1500, 0, true), reservation("b", 1500, 0, true)},
+			held:         []string{"b"},
+		},
+		{
+			name:         "holds go in name order, whatever order they come in",
+			nodeCapacity: 2200,
+			reservations: []cluster.BucketThrottleReservation{reservation("z", 1500, 0, true), reservation("a", 1500, 0, true)},
+			held:         []string{"z"},
+		},
+		{
+			name:         "lowering is always allowed, even when over capacity",
+			nodeCapacity: 2000,
+			reservations: []cluster.BucketThrottleReservation{reservation("a", 1000, 2500, true)},
+		},
+		{
+			name:         "a new bucket that reserves 0 is never held, even when full",
+			nodeCapacity: 2000,
+			reservations: []cluster.BucketThrottleReservation{reservation("a", 2500, 2500, true), reservation("b", 0, 0, false)},
+		},
+		{
+			name:         "a new bucket that wants more than is free is held",
+			nodeCapacity: 2200,
+			reservations: []cluster.BucketThrottleReservation{reservation("a", 2000, 2000, true), reservation("b", 500, 0, false)},
+			held:         []string{"b"},
+		},
+		{
+			name:         "one bucket bigger than the whole capacity is held",
+			nodeCapacity: 2200,
+			reservations: []cluster.BucketThrottleReservation{reservation("a", 3000, 0, false)},
+			held:         []string{"a"},
+		},
+	}
+
+	for _, testcase := range testcases {
+		t.Run(testcase.name, func(t *testing.T) {
+			got := heldNames(bucketsOverThrottleCapacity(testcase.reservations, testcase.nodeCapacity))
+
+			want := testcase.held
+			if want == nil {
+				want = []string{}
+			}
+
+			if !slices.Equal(got, want) {
+				t.Errorf("held = %v, want %v", got, want)
+			}
+		})
+	}
+}

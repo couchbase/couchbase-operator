@@ -213,6 +213,10 @@ func ReconcileFailedEvent(cl *couchbasev2.CouchbaseCluster) *v1.Event {
 	return k8sutil.ReconcileFailedEvent(cl, fmt.Errorf("dummy error"))
 }
 
+func KVNodeCapacityHeldEvent(cl *couchbasev2.CouchbaseCluster, nodeCapacity, reserved uint64) *v1.Event {
+	return k8sutil.KVNodeCapacityHeldEvent(cl, nodeCapacity, reserved)
+}
+
 func NewVolumeExpandStartedEvent(volumeName string, from string, to string, cl *couchbasev2.CouchbaseCluster) *v1.Event {
 	return k8sutil.ExpandVolumeStartedEvent(volumeName, from, to, cl)
 }
