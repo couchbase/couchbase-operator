@@ -110,7 +110,6 @@ const (
 	EventReasonMasterPasswordSet       = "MasterPasswordSet"
 	EventReasonMasterPasswordChanged   = "MasterPasswordChanged"
 	EventReasonMasterPasswordRemoved   = "MasterPasswordRemoved"
-	EventReasonMasterPasswordRestored  = "MasterPasswordRestored"
 
 	// Autoscaler lifecycle.
 	EventAutoscalerCreated = "EventAutoscalerCreated"
@@ -190,15 +189,6 @@ func MasterPasswordRemovedEvent(memberName string, cl *couchbasev2.CouchbaseClus
 	event.Type = v1.EventTypeNormal
 	event.Reason = EventReasonMasterPasswordRemoved
 	event.Message = fmt.Sprintf("Master password removed from node %s", memberName)
-
-	return event
-}
-
-func MasterPasswordRestoredEvent(memberName string, cl *couchbasev2.CouchbaseCluster) *v1.Event {
-	event := newClusterEvent(cl)
-	event.Type = v1.EventTypeWarning
-	event.Reason = EventReasonMasterPasswordRestored
-	event.Message = fmt.Sprintf("Old master password put back on node %s after it went down during a password change", memberName)
 
 	return event
 }

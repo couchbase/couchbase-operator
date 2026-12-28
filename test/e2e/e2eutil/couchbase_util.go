@@ -26,6 +26,7 @@ import (
 	couchbasev2 "github.com/couchbase/couchbase-operator/pkg/apis/couchbase/v2"
 	"github.com/couchbase/couchbase-operator/pkg/util/constants"
 	"github.com/couchbase/couchbase-operator/pkg/util/couchbaseutil"
+	"github.com/couchbase/couchbase-operator/pkg/util/earutil"
 	"github.com/couchbase/couchbase-operator/pkg/util/jsonpatch"
 	"github.com/couchbase/couchbase-operator/pkg/util/k8sutil"
 	"github.com/couchbase/couchbase-operator/pkg/util/retryutil"
@@ -867,6 +868,55 @@ func MustWaitForMasterPasswordSource(t *testing.T, k8s *types.Cluster, cluster *
 
 		if settings.EncryptionService.PasswordSource != source {
 			return fmt.Errorf("node %s password source is %s, want %s", name, settings.EncryptionService.PasswordSource, source)
+		}
+
+		return nil
+	})
+	if err != nil {
+		Die(t, err)
+	}
+}
+
+// MustWaitForMasterPasswordFile waits until a node reads a password file holding
+// password, keeps its keys in that file's key file, and has no other password files
+// left. For example, after changing the password to "two", node cb-0000 should read
+// a file with "two" in it, and its file with "one" should be gone.
+func MustWaitForMasterPasswordFile(t *testing.T, k8s *types.Cluster, cluster *couchbasev2.CouchbaseCluster, memberID int, password string, timeout time.Duration) {
+	name := couchbaseutil.CreateMemberName(cluster.Name, memberID)
+
+	client, err := newClient(k8s.KubeClient, cluster, fmt.Sprintf("http://%s.%s.%s.svc:8091", name, cluster.Name, cluster.Namespace))
+	if err != nil {
+		Die(t, err)
+	}
+
+	err = retryutil.RetryFor(timeout, func() error {
+		settings := couchbaseutil.SecretsManagement{}
+		if err := couchbaseutil.GetSecretsManagement(&settings).On(client.client, client.host); err != nil {
+			return err
+		}
+
+		entry := earutil.MasterPasswordEntryFromCommand(settings.EncryptionService.PasswordCmd)
+		if entry == "" {
+			return fmt.Errorf("node %s doesn't read a password file", name)
+		}
+
+		if settings.EncryptionService.CustomKeyPath != earutil.MasterPasswordKeyPath(entry) {
+			return fmt.Errorf("node %s keeps its keys in %s, want %s", name, settings.EncryptionService.CustomKeyPath, earutil.MasterPasswordKeyPath(entry))
+		}
+
+		secret, err := k8s.KubeClient.CoreV1().Secrets(cluster.Namespace).Get(context.Background(), k8sutil.KeyShadowSecretName(cluster), metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+
+		if string(secret.Data[entry]) != password {
+			return fmt.Errorf("node %s reads a file without the expected password", name)
+		}
+
+		for other := range secret.Data {
+			if earutil.IsMasterPasswordEntry(other) && earutil.MasterPasswordEntryMember(other) == name && other != entry {
+				return fmt.Errorf("node %s still has an old password file %s", name, other)
+			}
 		}
 
 		return nil

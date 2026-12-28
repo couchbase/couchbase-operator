@@ -3034,12 +3034,19 @@ type MasterPasswordSettings struct {
 
 	// PasswordState is default while the node has no password, and user_configured once it has one.
 	PasswordState string `json:"passwordState,omitempty"`
+
+	// KeyPath is auto when the node keeps its keys in the normal file, or custom when
+	// they're in CustomKeyPath, for example config/master_password-cb-0000.abc.keys.
+	KeyPath       string `json:"keyPath,omitempty"`
+	CustomKeyPath string `json:"customKeyPath,omitempty"`
 }
 
 const (
-	MasterPasswordSourceEnv    = "env"
-	MasterPasswordSourceScript = "script"
-	MasterPasswordStateDefault = "default"
+	MasterPasswordSourceEnv     = "env"
+	MasterPasswordSourceScript  = "script"
+	MasterPasswordStateDefault  = "default"
+	MasterPasswordKeyPathAuto   = "auto"
+	MasterPasswordKeyPathCustom = "custom"
 )
 
 type AllEncryptionAtRestSettings struct {

@@ -47,6 +47,7 @@ const (
 	couchbaseTLSVolumeMountDir                = "/opt/couchbase/var/lib/couchbase/inbox"
 	couchbaseTLSCAVolumeMountDir              = "/opt/couchbase/var/lib/couchbase/inbox/CA"
 	CouchbaseKeyShadowVolumeMountDir          = "/opt/couchbase/var/lib/couchbase/key"
+	CouchbaseConfigDir                        = "/opt/couchbase/var/lib/couchbase/config" // server settings and keys, on the node's volume
 	couchbaseVolumeDefaultConfigDir           = "/opt/couchbase/var/lib/couchbase"
 	CouchbaseVolumeMountLogsDir               = "/opt/couchbase/var/lib/couchbase/logs"
 	couchbaseVolumeDefaultEtcDir              = "/opt/couchbase/etc"

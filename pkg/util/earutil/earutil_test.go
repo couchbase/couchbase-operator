@@ -229,17 +229,24 @@ func keys(m map[string]string) []string {
 	return out
 }
 
-// TestMasterPasswordEntry checks the name of a node's password entry and the command
-// the node runs to read it, and that a credential entry is never taken for one.
+// TestMasterPasswordEntry checks a node's password file name, the command the node
+// runs to read it, and where its keys go. It also checks a credential file is never
+// taken for a password file.
 func TestMasterPasswordEntry(t *testing.T) {
-	entry := MasterPasswordEntry("node-0")
+	entry := MasterPasswordEntry("cb-0000", "abc")
 
-	assert.Equal(t, "master_password-node-0", entry)
+	assert.Equal(t, "master_password-cb-0000.abc", entry)
 	assert.True(t, IsMasterPasswordEntry(entry))
-	assert.Equal(t, "cat /opt/couchbase/var/lib/couchbase/key/master_password-node-0", MasterPasswordCommand("node-0"))
-	assert.Equal(t, "cat /opt/couchbase/var/lib/couchbase/key/master_password-node-0-check", MasterPasswordCheckCommand("node-0"))
-	assert.True(t, IsMasterPasswordEntry(MasterPasswordCheckEntry("node-0")))
-	assert.True(t, IsMasterPasswordEntry(MasterPasswordPreviousEntry("node-0")))
+	assert.Equal(t, "cb-0000", MasterPasswordEntryMember(entry))
+	assert.Equal(t, "cat /opt/couchbase/var/lib/couchbase/key/master_password-cb-0000.abc", MasterPasswordCommand(entry))
+	assert.Equal(t, "/opt/couchbase/var/lib/couchbase/config/master_password-cb-0000.abc.keys", MasterPasswordKeyPath(entry))
+
+	// we can work back from the command to the file
+	assert.Equal(t, entry, MasterPasswordEntryFromCommand(MasterPasswordCommand(entry)))
+
+	// a command we didn't set, or one reading a file that isn't a password, gives ""
+	assert.Equal(t, "", MasterPasswordEntryFromCommand("cat /tmp/password"))
+	assert.Equal(t, "", MasterPasswordEntryFromCommand("cat /opt/couchbase/var/lib/couchbase/key/aws-creds-credentials"))
 
 	// credential entries start with the Secret name, which can't have an underscore,
 	// so a Secret named like a password entry is still not one

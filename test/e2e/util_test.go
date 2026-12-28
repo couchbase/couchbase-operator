@@ -1022,6 +1022,7 @@ func registerTests() {
 		framework.NewTestDef(TestMasterPasswordChange).WithTags(TagSuiteP1, TagFeatureEAR),
 		framework.NewTestDef(TestMasterPasswordScaleUp).WithTags(TagSuiteP1, TagFeatureEAR),
 		framework.NewTestDef(TestMasterPasswordNodeDownDuringChange).WithTags(TagSuiteP1, TagFeatureEAR),
+		framework.NewTestDef(TestMasterPasswordChangeTwice).WithTags(TagSuiteP1, TagFeatureEAR),
 
 		// Server group tests
 		framework.NewTestDef(TestServerGroupAddRedistributesPods).WithTags(TagSuiteP1, TagFeatureServerGroups),

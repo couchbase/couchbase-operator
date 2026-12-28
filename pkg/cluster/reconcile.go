@@ -247,7 +247,6 @@ func (c *Cluster) reconcile() error {
 		(*Cluster).reconcileVersionBaseline,
 		(*Cluster).reconcilePersistentStatus,
 		(*Cluster).reconcileAdminPassword,
-		(*Cluster).reconcileMasterPasswordStuckNodes,
 		(*Cluster).reconcileTLSPreTopologyChange,
 		(*Cluster).reconcilePVCImages,
 		(*Cluster).reconcilePVCJoined,

@@ -174,9 +174,13 @@ func TLSClientCredentials(t TLSClient, specPrefix string) KeyCredentials {
 // mistaken for a master password.
 const masterPasswordPrefix = "master_password-"
 
-// MasterPasswordEntry is the key shadow Secret entry holding a node's master password.
-func MasterPasswordEntry(memberName string) string {
-	return masterPasswordPrefix + memberName
+// MasterPasswordEntry is the name of a file holding one of a node's passwords.
+// Every new password gets a new file, with a random id at the end. For example:
+// password "one" is written to master_password-cb-0000.abc
+// password "two" is written to master_password-cb-0000.xyz
+// We never change a file after writing it.
+func MasterPasswordEntry(memberName, id string) string {
+	return masterPasswordPrefix + memberName + "." + id
 }
 
 // IsMasterPasswordEntry reports whether a key shadow Secret entry is a master password.
@@ -184,21 +188,39 @@ func IsMasterPasswordEntry(entry string) bool {
 	return strings.HasPrefix(entry, masterPasswordPrefix)
 }
 
-// MasterPasswordCommand is the command a node runs at start up to read its master password.
-func MasterPasswordCommand(memberName string) string {
-	return "cat " + k8sutil.CouchbaseKeyShadowVolumeMountDir + "/" + MasterPasswordEntry(memberName)
+// MasterPasswordEntryMember returns the node a password file belongs to.
+// For example, master_password-cb-0000.abc belongs to cb-0000.
+func MasterPasswordEntryMember(entry string) string {
+	name, _, _ := strings.Cut(strings.TrimPrefix(entry, masterPasswordPrefix), ".")
+
+	return name
 }
 
-// MasterPasswordCheckEntry holds the new password while a password change is in progress.
-func MasterPasswordCheckEntry(memberName string) string {
-	return MasterPasswordEntry(memberName) + "-check"
+// masterPasswordCommandPrefix is the start of every command a node runs to read its password.
+const masterPasswordCommandPrefix = "cat " + k8sutil.CouchbaseKeyShadowVolumeMountDir + "/"
+
+// MasterPasswordCommand is the command a node runs to read the password in a file,
+// for example "cat /opt/couchbase/var/lib/couchbase/key/master_password-cb-0000.x7k2".
+func MasterPasswordCommand(entry string) string {
+	return masterPasswordCommandPrefix + entry
 }
 
-// MasterPasswordPreviousEntry keeps the old password until the node has moved off it.
-func MasterPasswordPreviousEntry(memberName string) string {
-	return MasterPasswordEntry(memberName) + "-previous"
+// MasterPasswordEntryFromCommand works backwards from a node's command to the file it
+// reads. It returns "" if the command isn't one we set, for example "cat /tmp/password".
+func MasterPasswordEntryFromCommand(cmd string) string {
+	entry, ok := strings.CutPrefix(cmd, masterPasswordCommandPrefix)
+	if !ok || !IsMasterPasswordEntry(entry) {
+		return ""
+	}
+
+	return entry
 }
 
-func MasterPasswordCheckCommand(memberName string) string {
-	return "cat " + k8sutil.CouchbaseKeyShadowVolumeMountDir + "/" + MasterPasswordCheckEntry(memberName)
+// MasterPasswordKeyPath is where a node keeps its keys while they're locked with the
+// password in a file. The server only moves keys to a new password in one call if
+// they also move to a new key file, so each password gets its own key file too.
+// It goes in the node's config folder, because the folder with the password files
+// can't be written to.
+func MasterPasswordKeyPath(entry string) string {
+	return k8sutil.CouchbaseConfigDir + "/" + entry + ".keys"
 }

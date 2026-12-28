@@ -513,15 +513,6 @@ func TestWithMasterPasswordEntries(t *testing.T) {
 	assert.Contains(t, data, "node-0-check")
 }
 
-func TestIsMasterPasswordMismatchError(t *testing.T) {
-	mismatch := `{"errors":{"_":"secret already exists but it can't be read (key decrypt failed)"}}`
-
-	assert.True(t, isMasterPasswordMismatchError(failedRequestError(http.StatusBadRequest, mismatch)))
-	assert.False(t, isMasterPasswordMismatchError(failedRequestError(http.StatusBadRequest, `{"errors":{"_":"No such file or directory"}}`)))
-	assert.False(t, isMasterPasswordMismatchError(failedRequestError(http.StatusInternalServerError, mismatch)))
-	assert.False(t, isMasterPasswordMismatchError(errors.New("connection refused")))
-}
-
 func TestEncryptionKeyDependency(t *testing.T) {
 	cases := []struct {
 		name string
@@ -914,7 +905,7 @@ func TestKMIPKeyData(t *testing.T) {
 // in the key shadow secret when the secret is rebuilt from the encryption keys,
 // and that the credentials of a removed key are still dropped.
 func TestKeepMasterPasswordEntries(t *testing.T) {
-	password := earutil.MasterPasswordEntry("node-0")
+	password := earutil.MasterPasswordEntry("cb-0000", "abc")
 
 	// rebuilt from the keys, so it has no passwords
 	requested := map[string][]byte{
@@ -934,6 +925,39 @@ func TestKeepMasterPasswordEntries(t *testing.T) {
 		"aws-creds-credentials": []byte("creds"),
 		password:                []byte("password"),
 	}, requested)
+}
+
+// TestFindMasterPasswordEntry checks we pick the right password file for a node.
+// Node cb-0000 has three files, two with "one" and one with "two", and cb-0001
+// has its own file, which should never be picked for cb-0000.
+func TestFindMasterPasswordEntry(t *testing.T) {
+	one1 := earutil.MasterPasswordEntry("cb-0000", "abc")
+	one2 := earutil.MasterPasswordEntry("cb-0000", "def")
+	two := earutil.MasterPasswordEntry("cb-0000", "xyz")
+	otherNode := earutil.MasterPasswordEntry("cb-0001", "abc")
+
+	data := map[string][]byte{
+		one1:                    []byte("one"),
+		one2:                    []byte("one"),
+		two:                     []byte("two"),
+		otherNode:               []byte("three"),
+		"aws-creds-credentials": []byte("three"),
+	}
+
+	// only cb-0000's files are listed
+	assert.Equal(t, []string{one1, one2, two}, masterPasswordEntriesOf(data, "cb-0000"))
+
+	// the file with "two" is found
+	assert.Equal(t, two, findMasterPasswordEntry(data, "cb-0000", "", []byte("two")))
+
+	// two files have "one", and the node already reads the second, so that one is kept
+	assert.Equal(t, one2, findMasterPasswordEntry(data, "cb-0000", one2, []byte("one")))
+
+	// the node reads "two", so for "one" the first matching file is picked
+	assert.Equal(t, one1, findMasterPasswordEntry(data, "cb-0000", two, []byte("one")))
+
+	// no file of cb-0000 has "three", even though another node's file does
+	assert.Equal(t, "", findMasterPasswordEntry(data, "cb-0000", "", []byte("three")))
 }
 
 // TestVaultKeyData checks that a Vault key's settings are sent to the server.
