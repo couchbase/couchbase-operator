@@ -675,6 +675,29 @@ func MustVerifyClusterBalancedAndHealthy(t *testing.T, k8s *types.Cluster, couch
 	}
 }
 
+// VerifyNodesHealthy checks every Couchbase node reports healthy, so none is warming up.
+func VerifyNodesHealthy(k8s *types.Cluster, couchbase *couchbasev2.CouchbaseCluster, timeout time.Duration) error {
+	return retryutil.RetryFor(timeout, func() error {
+		client, err := CreateAdminConsoleClient(k8s, couchbase)
+		if err != nil {
+			return err
+		}
+
+		clusterInfo := &couchbaseutil.ClusterInfo{}
+		if err := couchbaseutil.GetPoolsDefault(clusterInfo).On(client.client, client.host); err != nil {
+			return err
+		}
+
+		for _, node := range clusterInfo.Nodes {
+			if node.Status != "healthy" {
+				return fmt.Errorf("node %s is %s", node.HostName, node.Status)
+			}
+		}
+
+		return nil
+	})
+}
+
 func WaitForUnhealthyNodes(k8s *types.Cluster, couchbase *couchbasev2.CouchbaseCluster, numUnhealthy int, timeout time.Duration) error {
 	return retryutil.RetryFor(timeout, func() error {
 		client, err := CreateAdminConsoleClient(k8s, couchbase)

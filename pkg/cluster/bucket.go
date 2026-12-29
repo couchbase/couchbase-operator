@@ -1031,6 +1031,18 @@ func (c *Cluster) applyBucketUpdates(updates []bucketUpdate) error {
 			}
 		}
 
+		// Memcached must have a hard limit that fits the new reservation before it takes it,
+		// so the reservation waits and the rest of the update goes now.
+		if raisesReserved(&u.from, &u.to) && !c.hardLimitTakesReserved(u.to.BucketName, *u.to.ThrottleReserved) {
+			u.to.ThrottleReserved = u.from.ThrottleReserved
+
+			log.Info("Waiting for the bucket's throttleHardLimit before raising throttleReserved", "cluster", c.namespacedName(), "name", u.to.BucketName)
+
+			if reflect.DeepEqual(u.from, u.to) {
+				continue
+			}
+		}
+
 		if err := couchbaseutil.UpdateBucket(&u.to).On(c.api, c.readyMembers()); err != nil {
 			return err
 		}
@@ -1040,6 +1052,88 @@ func (c *Cluster) applyBucketUpdates(updates []bucketUpdate) error {
 	}
 
 	return nil
+}
+
+// raisesReserved reports whether the update raises the bucket's throttleReserved.
+func raisesReserved(from, to *couchbaseutil.Bucket) bool {
+	if to.ThrottleReserved == nil {
+		return false
+	}
+
+	return *to.ThrottleReserved > throttleValue(from.ThrottleReserved)
+}
+
+// throttleValue returns the value, or 0 when it is not set.
+func throttleValue(v *uint64) uint64 {
+	if v == nil {
+		return 0
+	}
+
+	return *v
+}
+
+// hardLimitTakesReserved reports whether memcached on every data node has a throttleHardLimit
+// for the bucket of at least reserved. When this cannot be read, it waits for a later reconcile.
+func (c *Cluster) hardLimitTakesReserved(bucket string, reserved uint64) bool {
+	info := &couchbaseutil.ClusterInfo{}
+	if err := couchbaseutil.GetPoolsDefault(info).On(c.api, c.readyMembers()); err != nil {
+		log.V(1).Info("Error getting nodes for the bucket's throttleHardLimit", "cluster", c.namespacedName(), "name", bucket, "error", err)
+		return false
+	}
+
+	limits := couchbaseutil.StatsRangeMetrics{}
+	if err := couchbaseutil.GetBucketThrottleHardLimits(bucket, &limits).On(c.api, c.readyMembers()); err != nil {
+		log.V(1).Info("Error getting the bucket's throttleHardLimit", "cluster", c.namespacedName(), "name", bucket, "error", err)
+		return false
+	}
+
+	return hardLimitsFit(limits, dataNodeCount(info), reserved)
+}
+
+// dataNodeCount returns how many nodes run the data service.
+func dataNodeCount(info *couchbaseutil.ClusterInfo) int {
+	count := 0
+
+	for _, node := range info.Nodes {
+		for _, service := range node.Services {
+			if service == string(couchbaseutil.DataService) {
+				count++
+			}
+		}
+	}
+
+	return count
+}
+
+// hardLimitsFit reports whether the stats hold a throttleHardLimit of at least reserved for
+// each of the data nodes. An unset hard limit reads as a rounded maximum, so it always fits.
+func hardLimitsFit(limits couchbaseutil.StatsRangeMetrics, dataNodes int, reserved uint64) bool {
+	fit := 0
+
+	for _, data := range limits.Data {
+		if len(data.Values) == 0 {
+			return false
+		}
+
+		last := data.Values[len(data.Values)-1]
+		if len(last) < 2 {
+			return false
+		}
+
+		value, ok := last[1].(string)
+		if !ok {
+			return false
+		}
+
+		limit, err := strconv.ParseFloat(value, 64)
+		if err != nil || math.IsNaN(limit) || limit < float64(reserved) {
+			return false
+		}
+
+		fit++
+	}
+
+	return dataNodes > 0 && fit >= dataNodes
 }
 
 // continuousBackupCredentialIDs collects the stored credentials the given buckets ask continuous

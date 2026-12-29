@@ -1172,6 +1172,12 @@ func GetStatsRangeAvgMetrics(service string, metrics *StatsRangeMetrics) *Reques
 	return NewRequest((*Client).Get, "/pools/default/stats/range"+metricName+"/avg?start=-10&step=10", nil, metrics)
 }
 
+// GetBucketThrottleHardLimits returns the throttleHardLimit memcached is using for the bucket,
+// one entry for each data node.
+func GetBucketThrottleHardLimits(bucket string, metrics *StatsRangeMetrics) *Request {
+	return NewRequest((*Client).Get, "/pools/default/stats/range/kv_throttle_hard_limit?bucket="+url.QueryEscape(bucket)+"&start=-10&step=10", nil, metrics)
+}
+
 func GetTerseClusterInfo(clusterInfo *TerseClusterInfo) *Request {
 	return NewRequest((*Client).Get, "/pools/default/terseClusterInfo", nil, clusterInfo)
 }

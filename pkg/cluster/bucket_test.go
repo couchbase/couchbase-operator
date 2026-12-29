@@ -981,3 +981,97 @@ func TestSetBucketContinuousBackupSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestRaisesReserved(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		from, to *uint64
+		expected bool
+	}{
+		{name: "raised", from: uint64Ptr(1000), to: uint64Ptr(2500), expected: true},
+		{name: "raised from unset", to: uint64Ptr(500), expected: true},
+		{name: "same", from: uint64Ptr(1000), to: uint64Ptr(1000)},
+		{name: "lowered", from: uint64Ptr(2500), to: uint64Ptr(1000)},
+		{name: "not requested", from: uint64Ptr(1000)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			from := couchbaseutil.Bucket{ThrottleReserved: test.from}
+			to := couchbaseutil.Bucket{ThrottleReserved: test.to}
+
+			if got := raisesReserved(&from, &to); got != test.expected {
+				t.Fatalf("expected %v, got %v", test.expected, got)
+			}
+		})
+	}
+}
+
+func TestDataNodeCount(t *testing.T) {
+	t.Parallel()
+
+	info := &couchbaseutil.ClusterInfo{
+		Nodes: []couchbaseutil.NodeInfo{
+			{Services: []string{"kv", "index"}},
+			{Services: []string{"kv"}},
+			{Services: []string{"n1ql"}},
+		},
+	}
+
+	if got := dataNodeCount(info); got != 2 {
+		t.Fatalf("expected 2 data nodes, got %d", got)
+	}
+}
+
+func TestHardLimitsFit(t *testing.T) {
+	t.Parallel()
+
+	// node returns the stats of one node, with its hard limit over time, oldest first.
+	node := func(values ...string) couchbaseutil.StatsRangeMetricsData {
+		data := couchbaseutil.StatsRangeMetricsData{}
+
+		for _, value := range values {
+			data.Values = append(data.Values, []interface{}{float64(1798538350), value})
+		}
+
+		return data
+	}
+
+	limits := func(nodes ...couchbaseutil.StatsRangeMetricsData) couchbaseutil.StatsRangeMetrics {
+		return couchbaseutil.StatsRangeMetrics{Data: nodes}
+	}
+
+	tests := []struct {
+		name      string
+		limits    couchbaseutil.StatsRangeMetrics
+		dataNodes int
+		reserved  uint64
+		expected  bool
+	}{
+		{name: "every node has the new limit", limits: limits(node("3000"), node("3000")), dataNodes: 2, reserved: 2500, expected: true},
+		{name: "one node still has the old limit", limits: limits(node("3000"), node("2000")), dataNodes: 2, reserved: 2500},
+		{name: "latest value is used", limits: limits(node("2000", "3000")), dataNodes: 1, reserved: 2500, expected: true},
+		{name: "limit equal to reserved", limits: limits(node("2500")), dataNodes: 1, reserved: 2500, expected: true},
+		{name: "unset limit", limits: limits(node("18446744073709550000")), dataNodes: 1, reserved: 2500, expected: true},
+		{name: "a data node is missing", limits: limits(node("3000")), dataNodes: 2, reserved: 2500},
+		{name: "no stats", limits: limits(), dataNodes: 1, reserved: 2500},
+		{name: "no data nodes", limits: limits(), reserved: 2500},
+		{name: "node with no values", limits: limits(node()), dataNodes: 1, reserved: 2500},
+		{name: "value is not a number", limits: limits(node("NaN?")), dataNodes: 1, reserved: 2500},
+		{name: "value is NaN", limits: limits(node("NaN")), dataNodes: 1, reserved: 2500},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := hardLimitsFit(test.limits, test.dataNodes, test.reserved); got != test.expected {
+				t.Fatalf("expected %v, got %v", test.expected, got)
+			}
+		})
+	}
+}

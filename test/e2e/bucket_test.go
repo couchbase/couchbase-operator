@@ -517,6 +517,54 @@ func TestEditEphemeralBucketKVThrottle(t *testing.T) {
 	e2eutil.MustPatchBucketInfo(t, kubernetes, cluster, bucket.GetName(), jsonpatch.NewPatchSet().Test("/ThrottleHardLimit", &throttleHardLimit), time.Minute)
 }
 
+// TestRaiseBucketThrottleReservedAboveHardLimit raises throttleReserved above the bucket's current
+// throttleHardLimit, along with a new hard limit, in one edit. The node must stay healthy and the
+// server must end with both new values. Skipped below Couchbase Server 8.5.0.
+func TestRaiseBucketThrottleReservedAboveHardLimit(t *testing.T) {
+	f := framework.Global
+
+	kubernetes, cleanup := f.SetupTest(t)
+	defer cleanup()
+
+	framework.Requires(t, kubernetes).CouchbaseBucket()
+
+	cbVersion := e2eutil.MustGetCouchbaseVersion(t, f.CouchbaseServerImage, f.CouchbaseServerImageVersion)
+	if isAtleast85, err := couchbaseutil.VersionAfter(cbVersion, "8.5.0"); err != nil {
+		e2eutil.Die(t, err)
+	} else if !isAtleast85 {
+		t.Skip("KV rate limiting requires Couchbase Server 8.5.0 or later")
+	}
+
+	// Start the bucket at 1000 reserved under a 2000 hard limit.
+	bucket := e2espec.DefaultBucket()
+	bucket.Spec.ThrottleReserved = to.Ptr(int64(1000))
+	bucket.Spec.ThrottleHardLimit = to.Ptr(int64(2000))
+	created := e2eutil.MustNewBucket(t, kubernetes, bucket)
+
+	nodeCapacity := int64(10000)
+	cluster := clusterOptions().WithEphemeralTopology(constants.Size1).Generate(kubernetes)
+	cluster.Spec.ClusterSettings.Data = &couchbasev2.CouchbaseClusterDataSettings{
+		KVThrottle: &couchbasev2.KVThrottleSettings{Enabled: to.Ptr(true), NodeCapacity: &nodeCapacity},
+	}
+	cluster = e2eutil.MustNewClusterFromSpec(t, kubernetes, cluster)
+	e2eutil.MustWaitUntilBucketExists(t, kubernetes, cluster, bucket, time.Minute)
+
+	// Raise both in one edit, with the new reservation above the old hard limit.
+	throttleReserved, throttleHardLimit := uint64(2500), uint64(3000)
+	e2eutil.MustPatchBucket(t, kubernetes, created, jsonpatch.NewPatchSet().
+		Replace("/spec/throttleReserved", throttleReserved).
+		Replace("/spec/throttleHardLimit", throttleHardLimit), time.Minute)
+
+	e2eutil.MustPatchBucketInfo(t, kubernetes, cluster, bucket.Name, jsonpatch.NewPatchSet().
+		Test("/ThrottleReserved", &throttleReserved).
+		Test("/ThrottleHardLimit", &throttleHardLimit), 2*time.Minute)
+
+	// The node must stay healthy well past the time memcached takes to pick up bucket settings.
+	e2eutil.MustHoldFor(t, time.Minute, func() error {
+		return e2eutil.VerifyNodesHealthy(kubernetes, cluster, 5*time.Second)
+	})
+}
+
 // TestBucketContinuousBackup tests that the operator sends per bucket continuous backup settings to
 // the server, and keeps sending the right thing when the user changes them.
 func TestBucketContinuousBackup(t *testing.T) {
