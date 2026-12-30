@@ -3777,3 +3777,32 @@ func TestCheckCrossClusterVersioningClusterSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckConstraintTemplateExistsForMount(t *testing.T) {
+	c := &couchbasev2.CouchbaseCluster{
+		Spec: couchbasev2.ClusterSpec{
+			Servers: []couchbasev2.ServerConfig{
+				{Name: "data-only", Size: 1, VolumeMounts: &couchbasev2.VolumeMounts{DefaultClaim: "couchbase-cluster-a"}},
+				{Name: "idx-query", Size: 1, VolumeMounts: &couchbasev2.VolumeMounts{DefaultClaim: "good"}},
+			},
+			VolumeClaimTemplates: []couchbasev2.PersistentVolumeClaimTemplate{
+				{ObjectMeta: couchbasev2.NamedObjectMeta{Name: "good"}},
+			},
+		},
+	}
+
+	err := checkConstraintTemplateExistsForMount(nil, c)
+	if err == nil {
+		t.Fatalf("expected an unknown claim template to be rejected")
+	}
+
+	want := `spec.servers[0].volumeMounts.default: "couchbase-cluster-a" should be one of [good]`
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("expected error to contain %q, got: %v", want, err)
+	}
+
+	c.Spec.Servers[0].VolumeMounts.DefaultClaim = "good"
+	if err := checkConstraintTemplateExistsForMount(nil, c); err != nil {
+		t.Errorf("expected a known claim template to be allowed, got: %v", err)
+	}
+}

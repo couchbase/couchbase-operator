@@ -1794,10 +1794,14 @@ func checkConstraintServiceMountsUsedWithDefaultMount(_ *types.Validator, cluste
 func checkConstraintTemplateExistsForMount(_ *types.Validator, cluster *couchbasev2.CouchbaseCluster) error {
 	var errs []error
 
-	templateNamesEnum := []interface{}{}
+	templateNames := []string{}
 
 	for _, template := range cluster.Spec.VolumeClaimTemplates {
-		templateNamesEnum = append(templateNamesEnum, template.ObjectMeta.Name)
+		templateNames = append(templateNames, template.ObjectMeta.Name)
+	}
+
+	missing := func(path, claim string) error {
+		return fmt.Errorf("%s: %q should be one of %v", path, claim, templateNames)
 	}
 
 	for index, config := range cluster.Spec.Servers {
@@ -1805,21 +1809,23 @@ func checkConstraintTemplateExistsForMount(_ *types.Validator, cluster *couchbas
 			continue
 		}
 
+		path := fmt.Sprintf("spec.servers[%d].volumeMounts", index)
+
 		if config.VolumeMounts.DefaultClaim != "" && cluster.Spec.GetVolumeClaimTemplate(config.VolumeMounts.DefaultClaim) == nil {
-			errs = append(errs, errors.EnumFail(fmt.Sprintf("spec.servers[%d].default", index), "", config.VolumeMounts.DefaultClaim, templateNamesEnum))
+			errs = append(errs, missing(path+".default", config.VolumeMounts.DefaultClaim))
 		}
 
 		if config.VolumeMounts.DataClaim != "" && cluster.Spec.GetVolumeClaimTemplate(config.VolumeMounts.DataClaim) == nil {
-			errs = append(errs, errors.EnumFail(fmt.Sprintf("spec.servers[%d].data", index), "", config.VolumeMounts.DataClaim, templateNamesEnum))
+			errs = append(errs, missing(path+".data", config.VolumeMounts.DataClaim))
 		}
 
 		if config.VolumeMounts.IndexClaim != "" && cluster.Spec.GetVolumeClaimTemplate(config.VolumeMounts.IndexClaim) == nil {
-			errs = append(errs, errors.EnumFail(fmt.Sprintf("spec.servers[%d].index", index), "", config.VolumeMounts.IndexClaim, templateNamesEnum))
+			errs = append(errs, missing(path+".index", config.VolumeMounts.IndexClaim))
 		}
 
 		for analyticsIndex, claim := range config.VolumeMounts.AnalyticsClaims {
 			if cluster.Spec.GetVolumeClaimTemplate(claim) == nil {
-				errs = append(errs, errors.EnumFail(fmt.Sprintf("spec.servers[%d].analytics[%d]", index, analyticsIndex), "", claim, templateNamesEnum))
+				errs = append(errs, missing(fmt.Sprintf("%s.analytics[%d]", path, analyticsIndex), claim))
 			}
 		}
 	}
